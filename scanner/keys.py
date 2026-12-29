@@ -1,0 +1,81 @@
+"""Finds leaked keys with Gitleaks, in every file and commit. The keys themselves stay in memory and are never written."""
+import base64, datetime, json, re, subprocess, tempfile, tomllib
+from collections import defaultdict
+from .repos import git
+
+RUN = re.compile(r"[A-Za-z0-9+/=_\-\\.]{16,}")
+
+def expiry(text):
+    """The expiry date written inside a JWT, if the text holds one."""
+    m = re.search(r"eyJ[\w-]+\.(eyJ[\w-]+)", text)
+    try:
+        return datetime.datetime.fromtimestamp(json.loads(base64.urlsafe_b64decode(m[1] + "=" * (-len(m[1]) % 4)))["exp"], datetime.timezone.utc).date().isoformat()
+    except (TypeError, ValueError, KeyError, OverflowError, OSError):
+        return ""
+
+def secret_like(run):
+    return len(run) >= 20 and bool(re.search(r"\d", run)) and bool(re.fullmatch(r"[0-9a-fA-F]+", run) or (re.search(r"[a-z]", run) and re.search(r"[A-Z]", run)))
+
+def shown(line, is_key=False):
+    """One line of code, with anything that looks like a secret hidden."""
+    line = RUN.sub(lambda m: "••••••••" if is_key or secret_like(m[0]) else m[0], line.strip())
+    return line if len(line) <= 200 else line[:200] + "…"
+
+def parts(secret):
+    """The pieces of a key that would give it away: the whole key, or each line of a long one."""
+    return {p for l in re.split(r"\n|\\n", secret) if len(p := l.strip()) >= 8 and not p.startswith("-----")}
+
+def gitleaks(folder, config):
+    with tempfile.TemporaryDirectory() as tmp:  # only this user can open it, and it is deleted straight away
+        out = f"{tmp}/found.json"
+        subprocess.run(["gitleaks", "git", "--config", config, "--no-banner", "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "5",
+                        "--report-format", "json", "--report-path", out, folder], check=True, capture_output=True, timeout=1800)
+        return json.load(open(out)) or []
+
+def rule_texts(config):
+    """What each Gitleaks rule looks for, in its makers' words."""
+    return {r["id"]: {"says": r.get("description", ""), "more": ""} for r in tomllib.load(open(config, "rb")).get("rules", [])}
+
+def key_matches(folder, config, choices):
+    """(rows, secrets). One row per key: the same key in several files is one row with several places."""
+    broad, today = set(choices["broad_rules"]), datetime.date.today().isoformat()
+    by_text = defaultdict(list)
+    for x in gitleaks(folder, config):
+        by_text[x["Secret"]].append(x)
+    exact = [s for s, xs in by_text.items() if any(x["RuleID"] not in broad for x in xs)]
+    for s in list(by_text):  # a broad rule often matches the same key again, with a bit more or less around it
+        if s not in exact and (same := next((e for e in exact if (s in e or e in s) and {x["File"] for x in by_text[s]} <= {x["File"] for x in by_text[e]}), None)):
+            by_text[same] += by_text.pop(s)
+
+    rows, secrets, unlikely = [], set(), {}
+    for secret, hits in by_text.items():
+        rule = min(hits, key=lambda x: (x["RuleID"] in broad, x["Date"]))["RuleID"]
+        random, places, ends = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], ""
+        for f in sorted({x["File"] for x in hits}):
+            first = min((x for x in hits if x["File"] == f), key=lambda x: (x["Date"], x["StartLine"]))  # the commit that brought it in
+            then = git(folder, "show", f"{first['Commit']}:{f}").splitlines()
+            block = then[first["StartLine"] - 1:first["EndLine"]]
+            token = max(parts(secret), key=len, default=secret)
+            if token not in "\n".join(block):  # Gitleaks also reads encoded text, where the key isn't written as such
+                token = max(RUN.findall("\n".join(block)), key=len, default="")
+            now = git(folder, "show", f"HEAD:{f}").splitlines()
+            here = next((n for n, l in enumerate(now, 1) if token and token in l), 0)
+            one_line = here and first["StartLine"] == first["EndLine"]
+            line = now[here - 1] if one_line else block[0] if block else ""
+            ends = ends or expiry(secret) or expiry(line)
+            places.append({"file": f, "line": here if one_line else first["StartLine"], "latest": bool(here), "code": line, "commit": first["Commit"], "date": first["Date"][:10]})
+        weak = (rule in broad and random < choices["random_enough"]) or bool(ends and ends < today)
+        for p in places:
+            p["code"] = shown(p["code"], not weak)
+        row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "random": round(random, 1), "expires": ends, "places": places}
+        if not weak:
+            secrets |= parts(secret)
+            rows.append(row)
+        elif (same := unlikely.get((rule, places[0]["file"]))):  # unlikely ones are kept short: one row per rule and file
+            known = {(p["file"], p["line"]) for p in same["places"]}
+            same["places"] += [p for p in places if (p["file"], p["line"]) not in known]
+            same["random"] = max(same["random"], row["random"])
+        else:
+            unlikely[(rule, places[0]["file"])] = row
+            rows.append(row)
+    return rows, secrets

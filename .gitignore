@@ -1,0 +1,9 @@
+# Everything a scan reads or writes stays on this computer
+/work/
+/results/
+/reports/
+/.results-*/
+/.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store

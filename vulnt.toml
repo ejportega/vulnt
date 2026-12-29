@@ -1,0 +1,23 @@
+# Choices the scan makes. What to look for comes from Gitleaks, Semgrep, zizmor and OSV.dev.
+
+[repos]
+skip = []            # names of repos to leave out
+active_days = 365    # a repo is active when a person committed to it within this many days, and parked otherwise
+
+[keys]
+# A match is listed as an unlikely key when its token has expired, or when one of these broad rules matched
+# text that isn't random enough to be a real key (bits per character, as Gitleaks measures it).
+broad_rules = ["generic-api-key", "private-key"]
+random_enough = 5.0
+
+[code]
+confidence = ["MEDIUM", "HIGH"]    # which Semgrep and zizmor findings to use, by the tools' own confidence
+audit_rules = false                # true adds Semgrep's "have a look here" rules, which find many harmless lines
+skip_files = ["gradlew", "*/gradlew", "mvnw", "*/mvnw", "*/Pods/*"]    # stock build scripts and copied-in libraries
+
+[[code.skip_lines]]                # calls to your own computer are not insecure requests
+rule = "react-insecure-request"
+line = '//(localhost|127\.0\.0\.1)'
+
+[summary]
+cve_score = 9.0      # vulnerabilities with this score or higher are listed one by one in the summary, for active repos
