@@ -16,7 +16,7 @@ You need a Mac or Linux. With [Homebrew](https://brew.sh):
 brew install python git gh gitleaks osv-scanner
 gh auth login
 
-git clone https://github.com/ejportega/vulnt
+git clone https://github.com/enqop/vulnt
 cd vulnt
 ./vulnt
 ```
@@ -102,7 +102,7 @@ After the first run, run the tests with:
 .venv/bin/python -m pytest -q
 ```
 
-Found a bug or a wrong result? [Open an issue](https://github.com/ejportega/vulnt/issues), but leave out private code and keys.
+Found a bug or a wrong result? [Open an issue](https://github.com/enqop/vulnt/issues), but leave out private code and keys.
 
 ## License
 
