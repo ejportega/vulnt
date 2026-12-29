@@ -1,0 +1,121 @@
+VULNT REPORT
+29 Dec 2026, 10:56   3 repos   took 0m 48s
+
+
+SUMMARY
+=======
+  1 likely key
+    old-bot (private): slack-bot-token in config.py, line 12, only in the history
+  3 known vulnerabilities in active repos: 1 critical, 1 high and 1 medium
+    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42
+  2 updates ready to merge
+    storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability
+    checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities
+  1 place with risky code
+
+  Read 812 files, 1,904 commits and 1,127 packages. 2 of 3 repos are active: a person committed in the last 365 days.
+
+
+CHANGES SINCE 22 DEC 2026, 09:30
+================================
+  NEW  vulnerability storefront: CVE-2021-44906 in minimist 1.2.5, score 9.8
+  GONE code          checkout-api: debug-enabled in server.py
+
+
+LIKELY KEYS
+===========
+Found by Gitleaks in all files and the full history. The values are hidden.
+
+  slack-bot-token  [Gitleaks]  1 place
+  Identified a Slack Bot token, which may compromise bot integrations and communication channel security.
+    old-bot (private)
+      config.py:12  2021-03-02  only in the history
+        SLACK_TOKEN = "••••••••"
+
+
+RISKY CODE
+==========
+Found by Semgrep and zizmor in the latest version of each repo. The descriptions are theirs.
+
+  run-shell-injection / template-injection  [Semgrep, zizmor]  1 place
+  Using variable interpolation `${{...}}` with `github` context data in a `run:` step could allow an attacker
+  to inject their own code into the runner.
+    storefront (private)
+      .github/workflows/ci.yml:21  2026-11-03
+        run: echo "${{ github.event.pull_request.title }}"
+
+
+UNLIKELY KEYS
+=============
+These match a key pattern, but the text isn't random enough or the token has expired.
+
+  None found.
+
+
+VULNERABILITIES IN ACTIVE REPOS
+===============================
+One entry per package, worst first. Found by OSV-Scanner. Every CVE is listed in results/cves.json.
+
+  storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]
+      CVE-2021-44906: Prototype Pollution in minimist
+      Fix: 1.2.6, in pull request #42
+      Comes with: mkdirp
+  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium
+      CVE-2021-23337 and 1 more
+      Fix: 4.17.21, in pull request #17
+
+
+UPDATES FROM RENOVATE
+=====================
+  Ready to merge
+    storefront #42: Update dependency minimist to v1.2.6 [security]
+      Patch, 6 passed, opened 2026-12-26
+      fixes 1 vulnerability
+    checkout-api #17: Update dependency lodash to v4.17.21 [security]
+      Patch, 4 passed, opened 2026-12-26
+      fixes 2 vulnerabilities
+  Blocked
+    storefront #40: Update dependency vite to v8
+      Major, 1 failed, 5 passed, opened 2026-12-26
+      Failed: build
+  Waiting
+    checkout-api #18: Update dependency zod to v4.4.0
+      Minor, 1 pending, 3 passed, opened 2026-12-26
+      Waits for: Updates have not met minimum release age requirement
+
+
+SET-UP OF ACTIVE REPOS
+======================
+CVE alerts is Renovate's osvVulnerabilityAlerts setting. Pinned actions use a fixed commit. A dash means the
+repo doesn't need it.
+
+  Repo          Renovate  CVE alerts  Lock file  Checks on changes  Pinned actions
+  ------------  --------  ----------  ---------  -----------------  --------------
+  storefront    On        yes         yes        yes                2 of 6
+  checkout-api  On        yes         yes        yes                6 of 6
+
+
+REPOS
+=====
+  Active
+
+  Repo          Visibility  Last work   Files  Commits  Packages  Keys  Risky code  CVEs  Renovate
+  ------------  ----------  ----------  -----  -------  --------  ----  ----------  ----  --------
+  storefront    Private     2026-12-27    402    1,180       689     0           1     1  On
+  checkout-api  Private     2026-12-27    379      611       438     0           0     2  On
+
+  Parked
+
+  Repo     Visibility  Last work   Files  Commits  Packages  Keys  Risky code  CVEs  Renovate
+  -------  ----------  ----------  -----  -------  --------  ----  ----------  ----  ----------
+  old-bot  Private     2021-03-02     31      113         0     1           0     0  Not set up
+
+
+LANGUAGES
+=========
+Semgrep used 484 security rules. A language with 0 rules isn't checked for risky code.
+
+  Language    Files  Repos  Rules
+  ----------  -----  -----  -----
+  typescript    640      2     82
+  python         31      1    127

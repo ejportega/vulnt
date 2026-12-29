@@ -1,77 +1,109 @@
 # Vulnt
 
-One command scans every GitHub repo you own and prints a report: leaked keys, risky code, known vulnerabilities (CVEs) and package updates. It only reads your repos. It has no web page, server or database.
+**Find out what's vulnerable in every GitHub repo you own, and which fixes are ready to merge.**
 
-## Set up
+Vulnt is short for *vuln* + *n't*. One command scans all your repos for leaked keys, risky code and vulnerable packages. Then it checks which open updates fix them.
 
-You need a Mac or Linux, Python 3.11 or newer, Git 2.38 or newer, and these tools. On a Mac, or on Linux with [Homebrew](https://brew.sh):
+![A Vulnt report for three made-up repos. It lists a leaked key, three known vulnerabilities and two updates that are ready to merge.](docs/report.svg)
+
+<p align="center"><sub>Made-up repos. <a href="docs/sample-report.log">Read the full sample report</a>.</sub></p>
+
+## Quick start
+
+You need a Mac or Linux. With [Homebrew](https://brew.sh):
 
 ```sh
 brew install python git gh gitleaks osv-scanner
 gh auth login
+
+git clone https://github.com/ejportega/vulnt
+cd vulnt
+./vulnt
 ```
 
-The first run installs Semgrep and zizmor into `.venv` in this folder.
+There's nothing to configure: Vulnt finds your repos through your GitHub sign-in. The first run takes longer, because it installs Semgrep and zizmor into this folder and copies your repos.
 
-## Use
+<details>
+<summary>Without Homebrew</summary>
+
+Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.github.com), [Gitleaks](https://github.com/gitleaks/gitleaks#installing) 8.25 or newer and [OSV-Scanner](https://google.github.io/osv-scanner/installation/) 2.
+
+</details>
+
+## Why use it
+
+- **It covers all your repos.** New ones are included on the next run, and so are the old ones you forgot about.
+- **It shows the fix, not only the problem.** Vulnt merges each [Renovate](https://docs.renovatebot.com) pull request in a local copy and scans the result. You see how many vulnerabilities it fixes, and whether it's ready, blocked or waiting.
+- **It explains where a vulnerable package comes from.** You see which package brings it in, and whether you only use it in development.
+- **It shows what changed.** Each report lists what's new or gone since the last scan.
+- **Your code stays with you.** The scanners run on your computer. No code or package names are sent to a scanning service.
+
+## What it checks
+
+| Looks for | Where | With |
+| --- | --- | --- |
+| Leaked keys and passwords | All files and the full Git history | [Gitleaks](https://github.com/gitleaks/gitleaks) |
+| Risky code | The latest version of each repo | [Semgrep](https://github.com/semgrep/semgrep) and its [public security rules](https://github.com/semgrep/semgrep-rules) |
+| Unsafe workflows | GitHub Actions files | [zizmor](https://docs.zizmor.sh) |
+| Known vulnerabilities | Lock files and package lists | [OSV-Scanner](https://google.github.io/osv-scanner/) and [OSV.dev](https://osv.dev) |
+| Updates and their fixes | Open pull requests | [Renovate](https://docs.renovatebot.com), in repos where it's on |
+
+Vulnt has no rules of its own. Each scan downloads the newest Gitleaks and Semgrep rules and vulnerability lists.
+
+The report also shows your vulnerabilities over the last year, and which active repos lack Renovate, a lock file, checks on pull requests or pinned actions.
+
+## Commands and files
 
 ```sh
 ./vulnt           # scan everything, print the report and save it
 ./vulnt report    # print the last report again, without scanning
 ```
 
-Each run saves:
+| Folder | What's in it |
+| --- | --- |
+| `reports/` | Every report, as a dated `.log` file |
+| `results/` | The last scan as JSON, for your own scripts |
+| `work/` | Copies of your repos, the rules and the vulnerability lists |
 
-- `reports/2026-12-29_105604.log`: the report. Older ones are kept.
-- `results/*.json`: the same data for other tools. Each scan replaces the last one.
-
-Both folders, and the copies of your repos in `work/`, stay on your computer. Git ignores them, and only your user account can open them. If a repo can't be read or a tool fails, the scan stops and keeps the last results.
-
-## What's in the report
-
-| Section | What it shows | Where it comes from |
-| --- | --- | --- |
-| Summary | Likely keys, vulnerabilities in active repos, updates ready to merge, risky code | The sections below |
-| Changes | What is new or gone since the last scan | Your last results |
-| Likely and unlikely keys | Every place, in all files and the full history | [Gitleaks](https://github.com/gitleaks/gitleaks) |
-| Risky code | Every place, with the rule's own description and link | [Semgrep's public rules](https://github.com/semgrep/semgrep-rules), and [zizmor](https://docs.zizmor.sh) for GitHub Actions workflows |
-| Vulnerabilities | The fix, the pull request that has it, and what brings the package in | [OSV-Scanner](https://google.github.io/osv-scanner/) and Renovate's pull requests |
-| Vulnerabilities over time | The count on days that packages changed, for the last year | Your Git history and OSV-Scanner |
-| Updates | Ready to merge, major, blocked or waiting, and how many vulnerabilities each one fixes | [Renovate](https://docs.renovatebot.com), in repos where it is on |
-| Set-up | Renovate, CVE alerts, lock file, checks on changes and pinned actions | The repo's own files |
-| Repos, Languages | What was read | Your repos |
-
-A repo is active when a person committed to it in the last 365 days, and parked otherwise. To see what an update fixes, the scan merges it in its own copy only. Nothing on GitHub changes.
-
-There are no checks of its own. Each run downloads the newest Gitleaks and Semgrep rules and CVE lists. Update the other tools with `brew upgrade` and `requirements.txt`.
+Git ignores all three, and only your user account can open them. If a repo can't be read or a scanner fails, Vulnt stops and keeps the last results.
 
 ## Settings
 
-`vulnt.toml` holds every choice the scan makes: repos to skip, how sure a tool must be, when a key is unlikely, files to ignore, how long a repo stays active, and the score that puts a vulnerability in the summary.
+The defaults work without changes. To adjust them, edit [`vulnt.toml`](vulnt.toml):
+
+- repos to skip
+- how sure Semgrep and zizmor must be
+- when a key counts as unlikely
+- files to ignore
+- how long a repo counts as active after its last commit (365 days)
+- the score that puts a vulnerability in the summary (9.0)
 
 ## Privacy
 
-- The report and results contain lines of code from your private repos. Read them before you share them, and don't run the scan where the output is public, such as GitHub Actions in a public repo.
-- Key values are hidden in the report and results. A scan stops without saving if one is still there.
-- CVE lists are downloaded and compared on your computer, so your package names aren't sent anywhere.
-- It never runs code from the repos it scans.
+- Vulnt only reads from GitHub. It never pushes, merges or comments, and it never runs code from the repos it scans.
+- Likely keys are hidden in the report and results. If one is still there, Vulnt stops without saving.
+- **Reports contain lines of your private code.** Read one before you share it, and don't run Vulnt where the output is public, such as GitHub Actions in a public repo.
 
 ## Limits
 
-- It scans the repos that your own account owns, not those of organizations or other people.
-- Update reports need the Renovate app that Mend hosts on GitHub, not one you run yourself.
-- `pom.xml` and `requirements.txt` list only direct packages, so CVEs in the packages those pull in aren't found.
-- What brings a package in is shown for `bun.lock`, `package-lock.json` and `uv.lock`.
-- Swift and CocoaPods packages aren't checked.
-- A comment such as `gitleaks:allow`, or an ignore file for one of the tools in a scanned repo, still hides findings there.
+- It scans repos that your own account owns, not those of organizations or other people.
+- It reads updates from the Renovate app that Mend hosts on GitHub, not one you run yourself.
+- `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found.
+- It shows what brings a package in for `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json` and `uv.lock`.
+- It doesn't check Swift and CocoaPods packages.
+- A comment such as `gitleaks:allow`, or a scanner's ignore file in one of your repos, still hides findings there.
 
-## Tests
+## Work on Vulnt
+
+After the first run, run the tests with:
 
 ```sh
 .venv/bin/python -m pip install pytest
 .venv/bin/python -m pytest -q
 ```
 
+Found a bug or a wrong result? [Open an issue](https://github.com/ejportega/vulnt/issues), but leave out private code and keys.
+
 ## License
 
-[MIT](LICENSE). The tools and rules that a scan downloads have their own licenses. Semgrep's rules are [for internal use only](https://github.com/semgrep/semgrep-rules/blob/develop/LICENSE), so check them before you offer scans as a service.
+[MIT](LICENSE). The scanners and rules have their own licenses. [Semgrep's rules](https://semgrep.dev/legal/rules-license) are only for your own internal use, so you can't offer them to others as a service.
