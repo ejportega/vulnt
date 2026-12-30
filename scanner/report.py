@@ -52,6 +52,7 @@ def checks_in_words(p):
 
 def render(d):
     s, out = d["summary"], []
+    here = "" if "/" in s.get("target", "") else "active repos"  # a scan of one repo doesn't need to say where
     when = lambda t: datetime.datetime.fromisoformat(t).strftime("%d %b %Y, %H:%M")
     say = lambda *lines: out.extend(map(clean, lines))
     def wrap(text, indent):
@@ -67,7 +68,7 @@ def render(d):
     opened = [p for p in d["pulls"] if p["status"] == "Open"]
     by_id = {p["link"]: p for p in opened}
 
-    say("VULNT REPORT", f"{when(s['date'])}   {n(s['repos'], 'repo')}   took {s['seconds'] // 60}m {s['seconds'] % 60}s")
+    say("VULNT REPORT" + (f": {s['target']}" if s.get("target") else ""), f"{when(s['date'])}   {n(s['repos'], 'repo')}   took {s['seconds'] // 60}m {s['seconds'] % 60}s")
 
     keys = [m for m in d["matches"] if m["kind"] == "Key"]
     active = [h for h in d["cves"] if h["active"]]
@@ -78,7 +79,7 @@ def render(d):
     say(f"  {n(s['keys'], 'likely key')}")
     for m in keys:
         say(f"    {m['repo']} ({m['visibility'].lower()}): {m['rule']} in {m['file']}, line {m['line']}" + ("" if m["latest"] else ", only in the history"))
-    say(f"  {n(s['cves_active'], 'known vulnerability')} in active repos" + (f": {levels}" if levels else ""))
+    say(f"  {n(s['cves_active'], 'known vulnerability')}{here and f' in {here}'}" + (f": {levels}" if levels else ""))
     for g in bad:
         update = number_of(g[0]["update"])
         say(f"    {g[0]['repo']}: {g[0]['package']} {g[0]['version']}, score {score(g)}, fixed in {fix(g)}" + (f", in pull request {update}" if update else ""))
@@ -89,7 +90,7 @@ def render(d):
     say(f"  {n(s['code'], 'place')} with risky code")
     if lost:
         say(f"  {n(len(lost), 'repo')} no longer in your GitHub list: {', '.join(c['repo'] for c in lost)}")
-    say("", f"  Read {n(s['files'], 'file')}, {n(s['commits'], 'commit')} and {n(s['packages'], 'package')}. {s['active']} of {s['repos']} repos are active: a person committed in the last {s['active_days']} days.")
+    say("", f"  Read {n(s['files'], 'file')}, {n(s['commits'], 'commit')} and {n(s['packages'], 'package')}." + ("" if "/" in s.get("target", "") else f" {s['active']} of {s['repos']} repos are active: a person committed in the last {s['active_days']} days."))
 
     section("Changes" + (f" since {when(s['compared_with'])}" if s["compared_with"] else ""))
     if not s["compared_with"]:
@@ -119,7 +120,7 @@ def render(d):
         if not found:
             say("  None found.")
 
-    section("Vulnerabilities in active repos", "One entry per package, worst first. Found by OSV-Scanner. Every CVE is listed in results/cves.json.")
+    section("Vulnerabilities" + (here and f" in {here}"), "One entry per package, worst first. Found by OSV-Scanner. Every CVE is listed in results/cves.json.")
     for g in by_package(active):
         first, update = g[0], by_id.get(next((h["update"] for h in g if h["update"]), ""))
         count = mix([sum(h["severity"] == l for h in g) for l in LEVELS])
@@ -132,7 +133,7 @@ def render(d):
     if not active:
         say("  None found.")
     if len(d["history"]) > 1:
-        section("Vulnerabilities over time", "Active repos over the last year, on days their packages changed, judged by what is known today.")
+        section("Vulnerabilities over time", (f"{here.capitalize()} over the last year, on days" if here else "Over the last year, on days") + " their packages changed, judged by what is known today.")
         out.extend(table(["Day", "Total", *LEVELS], [[h["day"], f"{h['total']:,}", *(f"{h[l.lower()]:,}" for l in LEVELS)] for h in d["history"]]))
     parked = [r for r in d["repos"] if not r["active"] and r["cves"]]
     if parked:
@@ -167,7 +168,7 @@ def render(d):
         for p in later:
             say(f"    {p['repo']}: {p['title']} ({p['status'].lower()})")
 
-    section("Set-up of active repos", "CVE alerts is Renovate's osvVulnerabilityAlerts setting. Pinned actions use a fixed commit. A dash means the repo doesn't need it.")
+    section("Set-up" + (here and f" of {here}"), "CVE alerts is Renovate's osvVulnerabilityAlerts setting. Pinned actions use a fixed commit. A dash means the repo doesn't need it." + (" Unknown means that it may be set in a shared config in another repo." if any(r["setup_alerts"] == "unknown" for r in d["repos"]) else ""))
     out.extend(table(["Repo", "Renovate", "CVE alerts", "Lock file", "Checks on changes", "Pinned actions"],
                      [[r["repo"], r["renovate"], r["setup_alerts"], r["setup_lock"], r["setup_checks"], f"{r['actions_pinned']} of {r['actions']}" if r["actions"] else "-"] for r in d["repos"] if r["active"]]))
 

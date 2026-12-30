@@ -2,6 +2,8 @@
 /work/
 /results/
 /reports/
+/orgs/
+/repos/
 /.results-*/
 /.venv/
 __pycache__/

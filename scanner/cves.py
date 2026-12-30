@@ -5,11 +5,11 @@ from .tree import ways_in
 
 plain = lambda text: re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", html.unescape(text).replace("\u200b", "").replace("`", "")).strip()
 
-def osv_scanner(work, folders, warn):
+def osv_scanner(work, folders, warn, lists):
     """Every package in these folders. The vulnerability lists are downloaded and compared here, so nothing about your code is sent."""
     out = f"{work}/tmp/osv.json"
     args = ["osv-scanner", "scan", "source", "--recursive", "--no-ignore", "--no-resolve", "--all-packages", "--offline-vulnerabilities", "--format", "json", "--output-file", out]
-    env = {**os.environ, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": f"{work}/osv"}
+    env = {**os.environ, "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": lists}
     for extra in (["--download-offline-databases"], []):  # the second try uses the lists from the last run
         if os.path.exists(out):
             os.remove(out)

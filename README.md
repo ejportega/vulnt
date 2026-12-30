@@ -55,9 +55,15 @@ The report also shows your vulnerabilities over the last year, and which active 
 ## Commands and files
 
 ```sh
-./vulnt           # scan everything, print the report and save it
-./vulnt report    # print the last report again, without scanning
+./vulnt                   # scan everything, print the report and save it
+./vulnt owner/repo        # scan one repo only
+./vulnt --org name        # scan an organization's repos
+./vulnt report            # print the last report again, without scanning
 ```
+
+To print the last report of one repo or an organization, add it: `./vulnt report owner/repo` or `./vulnt report --org name`.
+
+One repo can be anyone's, as long as your GitHub sign-in can read it. Only that repo is downloaded. For an organization, Vulnt downloads every repo there that you can read, so the first scan can take a while.
 
 | Folder | What's in it |
 | --- | --- |
@@ -65,7 +71,7 @@ The report also shows your vulnerabilities over the last year, and which active 
 | `results/` | The last scan as JSON, for your own scripts |
 | `work/` | Copies of your repos, the rules and the vulnerability lists |
 
-Git ignores all three, and only your user account can open them. If a repo can't be read or a scanner fails, Vulnt stops and keeps the last results.
+A single repo has its own three folders in `repos/<owner>/<repo>/`, and an organization in `orgs/<name>/`, so they never replace your full scan. Git ignores all of these folders, and only your user account can open them. If a repo can't be read or a scanner fails, Vulnt stops and keeps the last results.
 
 ## Settings
 
@@ -86,7 +92,7 @@ The defaults work without changes. To adjust them, edit [`vulnt.toml`](vulnt.tom
 
 ## Limits
 
-- It scans repos that your own account owns, not those of organizations or other people.
+- A full scan covers the repos that your own account owns. Scan organizations and other people's repos by name.
 - It reads updates from the Renovate app that Mend hosts on GitHub, not one you run yourself.
 - `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found.
 - It shows what brings a package in for `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json` and `uv.lock`.

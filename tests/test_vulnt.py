@@ -1,7 +1,7 @@
 """Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
 import datetime, json, random, shutil, string, subprocess
 import pytest
-from scanner import code, compare, cves, keys, report, scan, setup, tree, updates
+from scanner import __main__ as command, code, compare, cves, keys, report, repos as github, scan, setup, tree, updates
 
 BODY = """This PR contains the following updates:
 
@@ -200,3 +200,40 @@ def test_report():
     assert "1 likely key\n    demo (public): github-pat in a.py, line 1" in top
     assert "1 known vulnerability in active repos: 1 critical\n    demo: left-pad 1.0.0, score 9.8, fixed in 1.2.0" in top
     assert "1 repo no longer in your GitHub list: old" in top and "0 of 4" in text and "Fix: 1.2.0, no pull request yet" in text and "\x1b" not in text
+
+# ---------- one repo, or an organization ----------
+
+def test_command_line():
+    for args, wanted in (([], (False, "")), (["report"], (True, "")), (["--org", "acme"], (False, "acme")), (["report", "--org=acme"], (True, "acme")), (["acme/web.js"], (False, "acme/web.js")),
+                         (["report", "acme/.github"], (True, "acme/.github")), (["https://github.com/acme/web/"], (False, "acme/web")), (["git@github.com:acme/web.git"], (False, "acme/web"))):
+        assert command.read(args) == wanted
+    for wrong in (["--org"], ["--org", ""], ["--org", "../x"], ["--org", "a/b"], ["nonsense"], ["--help"], ["a/.."], ["../a"], ["a/b/c"], ["a/b", "c/d"], ["a/b", "--org", "c"]):
+        with pytest.raises(SystemExit):
+            command.read(wrong)
+
+def test_each_target_keeps_its_own_folder():
+    assert [scan.folder_for("/v", t) for t in ("", "Acme", "Acme/Web")] == ["/v", "/v/orgs/acme", "/v/repos/acme/web"]
+
+def test_one_repo(monkeypatch):
+    monkeypatch.setattr(github, "gh", lambda path, *a: {"name": "web", "owner": {"login": "Acme"}, "html_url": "u", "private": True, "fork": False} if path == "repos/acme/web" else None)
+    assert github.discover_one("acme/web") == ("Acme", {"web": {"repo": "web", "url": "u", "visibility": "Private", "fork": False}})
+    with pytest.raises(SystemExit, match="acme/none"):
+        github.discover_one("acme/none")
+
+def test_organization_repos(monkeypatch):
+    asked = []
+    def gh(path, *args):
+        asked.append(path)
+        page = int(args[-1].split("=")[1]) if args else 0
+        return {"orgs/acme": {"login": "Acme"}, "orgs/acme/repos": [{"name": f"r{page}-{i}", "html_url": "u", "private": True, "fork": False} for i in range(100 if page == 1 else 2)]}.get(path)
+    monkeypatch.setattr(github, "gh", gh)
+    owner, repos = github.discover_org("acme", ["r2-0"])
+    assert owner == "Acme" and len(repos) == 101 and "user/repos" not in asked
+    with pytest.raises(SystemExit, match="nobody"):
+        github.discover_org("nobody")
+
+def test_report_names_the_target():
+    data = results()
+    assert report.render(data).startswith("VULNT REPORT\n")
+    data["summary"]["target"] = "Acme"
+    assert report.render(data).startswith("VULNT REPORT: Acme\n")

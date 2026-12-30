@@ -8,10 +8,10 @@ from .setup import CONFIG
 SECURITY = re.compile(r"\s*\[security\]", re.I)  # lower case where commits follow Conventional Commits
 MAJOR = re.compile(r" to v\d+(?: \[SECURITY\])?$|\(major\)$", re.I)  # how Renovate words the title of a major update
 
-def by_renovate(owner, kind, warn):
+def by_renovate(where, kind, warn):
     items = []
     for page in range(1, 11):
-        got = gh("search/issues", "-f", f"q=user:{owner} author:app/renovate is:open is:{kind}", "-F", "per_page=100", "-F", f"page={page}")
+        got = gh("search/issues", "-f", f"q={where} author:app/renovate is:open is:{kind}", "-F", "per_page=100", "-F", f"page={page}")
         if got is None or got["incomplete_results"]:
             break
         items += got["items"]
@@ -98,7 +98,7 @@ def trial_merge(folder, row, to, warn):
         warn(f"{row['repo']} #{row['number']} could not be tried out, so what it fixes is unknown. This needs Git 2.38 or newer")
     return commit
 
-def renovate(owner, repos, files, home, trial, warn):
+def renovate(owner, repos, files, home, trial, warn, where):
     """(one row per Renovate update, {row id: text}, {repo: (state, link)})"""
     rows, texts = [], {}
     state = {r: ("Set up, no report yet", "") if any(CONFIG.fullmatch(f) for f in files[r]) else ("Not set up", "") for r in repos}
@@ -110,7 +110,7 @@ def renovate(owner, repos, files, home, trial, warn):
         rows[-1]["size"] = size_of(rows[-1])
         return rows[-1]
 
-    for x in by_renovate(owner, "pull-request", warn):
+    for x in by_renovate(where, "pull-request", warn):
         r, body, link = x["repository_url"].rsplit("/", 1)[1], (x["body"] or "").replace("\r\n", "\n"), x["html_url"]
         if r not in repos:
             continue
@@ -130,7 +130,7 @@ def renovate(owner, repos, files, home, trial, warn):
         if row["checks"] is None:
             warn(f"{r} #{x['number']}: its checks could not be read")
         row["state"] = state_of(row)
-    for x in by_renovate(owner, "issue", warn):
+    for x in by_renovate(where, "issue", warn):
         r, body = x["repository_url"].rsplit("/", 1)[1], (x["body"] or "").replace("\r\n", "\n")
         if r in repos and "## Detected Dependencies" in body:
             state[r] = ("On", x["html_url"])

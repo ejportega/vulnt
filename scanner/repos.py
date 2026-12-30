@@ -13,21 +13,41 @@ def gh(path, *args):
 def git(folder, *args):
     return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, errors="replace").stdout
 
-def discover(skip=()):
-    """{name: {repo, url, visibility, fork}} for every repo the signed-in person owns."""
-    me, found = gh("user"), {}
-    if not me:
-        sys.exit("GitHub didn't accept the sign-in. Run: gh auth login")
+def about(r):
+    return {"repo": r["name"], "url": r["html_url"], "visibility": "Private" if r["private"] else "Public", "fork": r["fork"]}
+
+def listed(path, skip, *args):
+    """{name: {repo, url, visibility, fork}} from one of GitHub's lists of repos."""
+    found = {}
     for page in range(1, 101):
-        got = gh("user/repos", "-f", "affiliation=owner", "-F", "per_page=100", "-F", f"page={page}")
+        got = gh(path, *args, "-F", "per_page=100", "-F", f"page={page}")
         if got is None:
-            sys.exit("GitHub didn't return your list of repos. Nothing was changed. Try again in a few minutes.")
-        for r in got:
-            if r["name"] not in skip:
-                found[r["name"]] = {"repo": r["name"], "url": r["html_url"], "visibility": "Private" if r["private"] else "Public", "fork": r["fork"]}
+            sys.exit("GitHub didn't return the list of repos. Nothing was changed. Try again in a few minutes.")
+        found |= {r["name"]: about(r) for r in got if r["name"] not in skip}
         if len(got) < 100:
             break
-    return me["login"], found
+    return found
+
+def discover(skip=()):
+    """(your username, every repo that you own)"""
+    me = gh("user")
+    if not me:
+        sys.exit("GitHub didn't accept the sign-in. Run: gh auth login")
+    return me["login"], listed("user/repos", skip, "-f", "affiliation=owner")
+
+def discover_org(name, skip=()):
+    """(the organization's name, every repo in it that this sign-in can read)"""
+    org = gh(f"orgs/{name}")
+    if not org:
+        sys.exit(f"GitHub didn't show an organization called {name}. Check the name and your sign-in (gh auth status). If the organization uses single sign-on, run gh auth refresh and allow it there.")
+    return org["login"], listed(f"orgs/{name}/repos", skip, "-f", "type=all")
+
+def discover_one(name):
+    """(the owner's name, that one repo)"""
+    r = gh(f"repos/{name}")
+    if not r:
+        sys.exit(f"GitHub didn't show a repo called {name}. Check the name and your sign-in (gh auth status). If it belongs to an organization with single sign-on, run gh auth refresh and allow it there.")
+    return r["owner"]["login"], {r["name"]: about(r)}
 
 # Sign in to GitHub through gh, never ask in the terminal, and never run a hook or download large files.
 GIT = ["git", "-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential", "-c", "core.hooksPath=/dev/null"]

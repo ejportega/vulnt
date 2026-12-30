@@ -31,6 +31,10 @@ def renovate_says(home, repo, files, setting):
     name = next((f for f in files if CONFIG.fullmatch(f)), None)
     return look(repo, name) if name else None
 
+def shares_config(folder, files):
+    """Whether a repo's Renovate config builds on one from another repo."""
+    return any(re.search(r'"(github|local)>', open(f"{folder}/{f}", errors="replace").read()) for f in files if CONFIG.fullmatch(f))
+
 def workflows(folder, files):
     """(whether a workflow runs on each change, how many outside actions are used, how many of those are pinned to a commit)"""
     on_change, uses, pinned = False, 0, 0
