@@ -25,6 +25,18 @@ def parts(secret):
     """The pieces of a key that would give it away: the whole key, or each line of a long one."""
     return {p for l in re.split(r"\n|\\n", secret) if len(p := l.strip()) >= 8 and not p.startswith("-----")}
 
+def still_in(folder, token, files):
+    """{file: [branches]} where the newest version of one of these files still holds this text."""
+    refs = {r: r.removeprefix("refs/remotes/origin/") for r in git(folder, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split() if r != "refs/remotes/origin/HEAD"}
+    found = defaultdict(list)
+    if token and files and refs:
+        # the key goes in through stdin, because other programs can read a command's arguments
+        out = subprocess.run(["git", "--literal-pathspecs", "-C", folder, "grep", "-l", "-z", "-a", "-F", "-f", "-", *refs, "--", *files], input=token + "\n", capture_output=True, text=True, errors="replace").stdout
+        for hit in filter(None, out.split("\0")):
+            ref, _, f = hit.partition(":")
+            found[f].append(refs[ref])
+    return found
+
 def gitleaks(folder, config):
     with tempfile.TemporaryDirectory() as tmp:  # only this user can open it, and it is deleted straight away
         out = f"{tmp}/found.json"
@@ -50,7 +62,7 @@ def key_matches(folder, config, choices):
     rows, secrets, unlikely = [], set(), {}
     for secret, hits in by_text.items():
         rule = min(hits, key=lambda x: (x["RuleID"] in broad, x["Date"]))["RuleID"]
-        random, places, ends = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], ""
+        random, places, tokens, ends = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], defaultdict(list), ""
         for f in sorted({x["File"] for x in hits}):
             first = min((x for x in hits if x["File"] == f), key=lambda x: (x["Date"], x["StartLine"]))  # the commit that brought it in
             then = git(folder, "show", f"{first['Commit']}:{f}").splitlines()
@@ -63,7 +75,14 @@ def key_matches(folder, config, choices):
             one_line = here and first["StartLine"] == first["EndLine"]
             line = now[here - 1] if one_line else block[0] if block else ""
             ends = ends or expiry(secret) or expiry(line)
-            places.append({"file": f, "line": here if one_line else first["StartLine"], "latest": bool(here), "code": line, "commit": first["Commit"], "date": first["Date"][:10]})
+            places.append({"file": f, "line": here if one_line else first["StartLine"], "latest": bool(here), "code": line, "commit": first["Commit"], "date": first["Date"][:10], "branches": []})
+            if not here:
+                tokens[token].append(f)
+        for token, files in tokens.items():  # not on the main branch, but another branch may still have it
+            branches = still_in(folder, token, files)
+            for p in places:
+                if p["file"] in files:
+                    p["branches"] = branches.get(p["file"], [])
         weak = (rule in broad and random < choices["random_enough"]) or bool(ends and ends < today)
         for p in places:
             p["code"] = shown(p["code"], not weak)

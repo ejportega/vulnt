@@ -70,8 +70,8 @@ def scan(root, choices, say, target=""):
         # a key's id also depends on its commit and line, because one file can hold several keys
         id_ = hashlib.sha1("|".join((r, kind, rule, first["file"], *([first["commit"], str(first["line"])] if kind == "Key" else []))).encode()).hexdigest()[:10]
         matches.append({"id": id_, "repo": r, "visibility": repos[r]["visibility"], "active": active[r], "kind": kind, "tool": tool, "rule": rule, **says.get(rule.split(" / ")[0], {"says": "", "more": ""}), **first, "commit": first["commit"][:7],
-                        "latest": any(p["latest"] for p in found), "places": len(found), "files": len({p["file"] for p in found}), **more})
-        places.extend({"match_id": id_, **{k: p[k] for k in ("file", "line", "latest", "code", "date", "link")}} for p in found)
+                        "latest": any(p["latest"] for p in found), "branches": sorted({b for p in found for b in p.get("branches", [])}), "places": len(found), "files": len({p["file"] for p in found}), **more})
+        places.extend({"match_id": id_, **{k: p[k] for k in ("file", "line", "latest", "code", "commit", "date", "link")}, "commit": p["commit"][:7], "branches": p.get("branches", [])} for p in found)
 
     say("Trying out Renovate's pull requests")
     trial = f"{work}/trial"  # package files only: after each update, and on each day they changed

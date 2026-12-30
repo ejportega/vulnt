@@ -5,7 +5,7 @@ VULNT REPORT
 SUMMARY
 =======
   1 likely key
-    old-bot (private): slack-bot-token in config.py, line 12, only in the history
+    old-bot (private): slack-bot-token in config.py, line 12, commit 3f9c2ab, only in the history
   3 known vulnerabilities in active repos: 1 critical, 1 high and 1 medium
     storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42
   2 updates ready to merge
@@ -24,12 +24,13 @@ CHANGES SINCE 22 DEC 2026, 09:30
 
 LIKELY KEYS
 ===========
-Found by Gitleaks in all files and the full history. The values are hidden.
+Found by Gitleaks in all files and the full history. The values are hidden. A key that was ever committed can
+still be read from the history, so revoke it even if the file is gone.
 
   slack-bot-token  [Gitleaks]  1 place
   Identified a Slack Bot token, which may compromise bot integrations and communication channel security.
     old-bot (private)
-      config.py:12  2021-03-02  only in the history
+      config.py:12  2021-03-02  commit 3f9c2ab, only in the history
         SLACK_TOKEN = "••••••••"
 
 

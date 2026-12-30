@@ -87,6 +87,7 @@ The defaults work without changes. To adjust them, edit [`vulnt.toml`](vulnt.tom
 ## Privacy
 
 - Vulnt only reads from GitHub. It never pushes, merges or comments, and it never runs code from the repos it scans.
+- For a key that isn't on the main branch any more, the report says which other branches still have it, or that it's only in the history. Revoke it either way, because anyone who can read the repo can read its history.
 - Likely keys are hidden in the report and results. If one is still there, Vulnt stops without saving.
 - **Reports contain lines of your private code.** Read one before you share it, and don't run Vulnt where the output is public, such as GitHub Actions in a public repo.
 

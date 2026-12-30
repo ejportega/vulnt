@@ -36,6 +36,13 @@ def worst(group):
     top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), -(h["score"] or 0), h["cve"]))["cve"]
     return top if len(group) == 1 else f"{top} and {len(group) - 1} more"
 
+def still(p):
+    """Where a key is, when the main branch no longer has it."""
+    some = p.get("branches") or []
+    if p["latest"] or not some:
+        return "" if p["latest"] else "only in the history"
+    return "still in " + (f"{len(some)} branches, such as {some[0]} and {some[1]}" if len(some) > 3 else f"the branch{'es' * (len(some) > 1)} " + " and ".join(filter(None, [", ".join(some[:-1]), some[-1]])))
+
 def number_of(link):
     return "#" + link.rsplit("/", 1)[1] if "/pull/" in link else ""
 
@@ -78,7 +85,7 @@ def render(d):
     section("Summary")
     say(f"  {n(s['keys'], 'likely key')}")
     for m in keys:
-        say(f"    {m['repo']} ({m['visibility'].lower()}): {m['rule']} in {m['file']}, line {m['line']}" + ("" if m["latest"] else ", only in the history"))
+        say(f"    {m['repo']} ({m['visibility'].lower()}): {m['rule']} in {m['file']}, line {m['line']}" + ("" if m["latest"] else f", commit {m['commit']}, {still(m)}"))
     say(f"  {n(s['cves_active'], 'known vulnerability')}{here and f' in {here}'}" + (f": {levels}" if levels else ""))
     for g in bad:
         update = number_of(g[0]["update"])
@@ -100,7 +107,7 @@ def render(d):
     for c in d["changes"]:
         say(f"  {c['change'].upper():<5}{c['what']:<14}{c['repo']}" + (f": {c['text']}" if c["what"] != "repo" else ""))
 
-    for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history. The values are hidden."),
+    for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
                               ("Risky code", "Code", "Found by Semgrep and zizmor in the latest version of each repo. The descriptions are theirs."),
                               ("Unlikely keys", "Unlikely key", "These match a key pattern, but the text isn't random enough or the token has expired.")):
         section(title, note)
@@ -116,7 +123,7 @@ def render(d):
             for m in ms:
                 say(f"    {m['repo']} ({m['visibility'].lower()})" + (f", expired {m['expires']}" if m["expires"] and kind == "Unlikely key" else ""))
                 for p in places[m["id"]]:
-                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else "  only in the history"), f"        {p['code']}")
+                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else f"  commit {p.get('commit', '')}, {still(p)}"), f"        {p['code']}")
         if not found:
             say("  None found.")
 

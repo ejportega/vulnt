@@ -144,6 +144,22 @@ def test_every_key_is_found_and_hidden(repo):
     assert {(p["file"], p["latest"]) for r in rows for p in r["places"]} == {("a.py", True), ("b.py", False)}
     assert one not in json.dumps(rows) and two not in json.dumps(rows)
 
+@pytest.mark.skipif(not shutil.which("gitleaks"), reason="gitleaks isn't installed")
+def test_key_on_another_branch(repo, tmp_path):
+    folder, rules, commit = repo
+    git = lambda at, *a: subprocess.run(["git", "-C", at, *a], check=True, capture_output=True)
+    commit(a__py=f'k = "{fake_key(1)}"\n', b__py=f'k = "{fake_key(2)}"\n')
+    git(folder, "branch", "live")
+    commit(a__py="k = None\n", b__py="k = None\n")
+    git(folder, "checkout", "-q", "live"); commit(b__py="k = None\n"); git(folder, "checkout", "-q", "-")
+    git(tmp_path, "clone", "-q", folder, tmp_path / "copy")
+    rows, _ = keys.key_matches(str(tmp_path / "copy"), str(rules), CHOICES)
+    assert {p["file"]: (p["latest"], p["branches"]) for r in rows for p in r["places"]} == {"a.py": (False, ["live"]), "b.py": (False, [])}
+
+def test_words_for_where_a_key_is():
+    still = lambda latest, *branches: report.still({"latest": latest, "branches": list(branches)})
+    assert [still(True), still(False), still(False, "a"), still(False, "a", "b"), still(False, *"abc"), still(False, *"abcd")] == ["", "only in the history", "still in the branch a", "still in the branches a and b", "still in the branches a, b and c", "still in 4 branches, such as a and b"]
+
 def test_results_with_a_key_are_never_saved(tmp_path):
     data = {n: [] for n in scan.NAMES} | {"summary": {"note": "abc SECRETVALUE1 def"}}
     with pytest.raises(SystemExit):

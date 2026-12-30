@@ -8,7 +8,7 @@
 <text class="h" x="22" y="162" xml:space="preserve">SUMMARY</text>
 <text class="d" x="22" y="182" xml:space="preserve">=======</text>
 <text class="r" x="22" y="202" xml:space="preserve">  1 likely key</text>
-<text class="t" x="22" y="222" xml:space="preserve">    old-bot (private): slack-bot-token in config.py, line 12, only in the history</text>
+<text class="t" x="22" y="222" xml:space="preserve">    old-bot (private): slack-bot-token in config.py, line 12, commit 3f9c2ab, only in the history</text>
 <text class="r" x="22" y="242" xml:space="preserve">  3 known vulnerabilities in active repos: 1 critical, 1 high and 1 medium</text>
 <text class="t" x="22" y="262" xml:space="preserve">    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42</text>
 <text class="g" x="22" y="282" xml:space="preserve">  2 updates ready to merge</text>
