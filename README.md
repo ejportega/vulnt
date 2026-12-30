@@ -2,7 +2,7 @@
 
 **Find out what's vulnerable in every GitHub repo you own, and which fixes are ready to merge.**
 
-Vulnt is short for *vuln* + *n't*. One command scans all your repos for leaked keys, risky code and vulnerable packages. Then it checks which open updates fix them.
+Vulnt is short for *vuln* + *n't*. One command scans all your repos for leaked keys, risky code and vulnerable packages. Then it checks which open updates fix them, and tells you what it could not check.
 
 ![A Vulnt report for three made-up repos. It lists a leaked key, three known vulnerabilities and two updates that are ready to merge.](docs/report.svg)
 
@@ -32,8 +32,11 @@ Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.gi
 
 ## Why use it
 
+- **It says what it doesn't know.** If a lock file is broken, a package has no exact version or a repo can't be read, the report names it. "None found" is only about what was really checked.
+- **It puts what matters first.** Vulnerabilities that attackers are already using come first, then what you ship before what you only use in development.
+- **A repo can't hide its problems.** Ignore files and comments inside the repos you scan don't count. Only your own settings do.
 - **It covers all your repos.** New ones are included on the next run, and so are the old ones you forgot about.
-- **It shows the fix, not only the problem.** Vulnt merges each [Renovate](https://docs.renovatebot.com) pull request in a local copy and scans the result. You see how many vulnerabilities it fixes, and whether it's ready, blocked or waiting.
+- **It shows the fix, not only the problem.** Vulnt merges each [Renovate](https://docs.renovatebot.com) and Dependabot pull request in a local copy and scans the result. You see how many vulnerabilities it fixes, and whether it's ready, blocked or waiting.
 - **It explains where a vulnerable package comes from.** You see which package brings it in, and whether you only use it in development.
 - **It shows what changed.** Each report lists what's new or gone since the last scan.
 - **Your code stays with you.** The scanners run on your computer. No code or package names are sent to a scanning service.
@@ -42,13 +45,14 @@ Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.gi
 
 | Looks for | Where | With |
 | --- | --- | --- |
-| Leaked keys and passwords | All files and the full Git history | [Gitleaks](https://github.com/gitleaks/gitleaks) |
+| Leaked keys and passwords | All files and the full Git history, including what was typed while solving merge conflicts | [Gitleaks](https://github.com/gitleaks/gitleaks) |
 | Risky code | The latest version of each repo | [Semgrep](https://github.com/semgrep/semgrep) and its [public security rules](https://github.com/semgrep/semgrep-rules) |
 | Unsafe workflows | GitHub Actions files | [zizmor](https://docs.zizmor.sh) |
 | Known vulnerabilities | Lock files and package lists | [OSV-Scanner](https://google.github.io/osv-scanner/) and [OSV.dev](https://osv.dev) |
-| Updates and their fixes | Open pull requests | [Renovate](https://docs.renovatebot.com), in repos where it's on |
+| Which of those attackers use | The vulnerabilities found | [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) |
+| Updates and their fixes | Open pull requests | Renovate and Dependabot, in repos where they're on |
 
-Vulnt has no rules of its own. Each scan downloads the newest Gitleaks and Semgrep rules and vulnerability lists.
+Vulnt has no rules of its own. Each scan downloads the newest Gitleaks and Semgrep rules and vulnerability lists. The levels of risky code (high, medium, low) are the scanners' own.
 
 The report also shows your vulnerabilities over the last year, and which active repos lack Renovate, a lock file, checks on pull requests or pinned actions.
 
@@ -58,8 +62,11 @@ The report also shows your vulnerabilities over the last year, and which active 
 ./vulnt                   # scan everything, print the report and save it
 ./vulnt owner/repo        # scan one repo only
 ./vulnt --org name        # scan an organization's repos
+./vulnt ./folder          # scan a repo on this computer, without asking GitHub
 ./vulnt report            # print the last report again, without scanning
 ```
+
+A folder's scan reads its latest commit, so commit your changes first. It doesn't look at pull requests.
 
 To print the last report of one repo or an organization, add it: `./vulnt report owner/repo` or `./vulnt report --org name`.
 
@@ -71,34 +78,81 @@ One repo can be anyone's, as long as your GitHub sign-in can read it. Only that 
 | `results/` | The last scan as JSON, for your own scripts |
 | `work/` | Copies of your repos, the rules and the vulnerability lists |
 
-A single repo has its own three folders in `repos/<owner>/<repo>/`, and an organization in `orgs/<name>/`, so they never replace your full scan. Git ignores all of these folders, and only your user account can open them. If a repo can't be read or a scanner fails, Vulnt stops and keeps the last results.
+A single repo has its own three folders in `repos/<owner>/<repo>/`, an organization in `orgs/<name>/` and a folder in `local/`, so they never replace your full scan. Git ignores all of these folders, and only your user account can open them.
+
+If one repo can't be read, the others are still scanned, and the report starts with "NOT COMPLETE" and names it. If a scanner fails altogether, Vulnt stops and keeps the last results. Semgrep only runs again for a repo when its code or the rules changed.
+
+### In a script or CI
+
+```sh
+./vulnt ./folder --fail-on keys,exploited,high
+```
+
+| Ends with | When |
+| --- | --- |
+| 0 | Everything was scanned, and `--fail-on` found nothing |
+| 1 | The scan failed, or a repo could not be checked in full |
+| 2 | The command is wrong |
+| 3 | The scan found something that `--fail-on` names, in an active repo |
+
+`--fail-on` takes `keys`, `exploited`, `critical`, `high`, `medium` and `low`. A level counts vulnerabilities and risky code, and includes everything above it.
 
 ## Settings
 
-The defaults work without changes. To adjust them, edit [`vulnt.toml`](vulnt.toml):
+The defaults work without changes. To adjust them, make a file `vulnt.local.toml` with only the settings from [`vulnt.toml`](vulnt.toml) that you want to change. Git ignores it, so updates to Vulnt don't touch it. You can set:
 
 - repos to skip
 - how sure Semgrep and zizmor must be
 - when a key counts as unlikely
-- files to ignore
+- files and folders to leave out of the risky code check, such as tests
+- findings that you accept
 - how long a repo counts as active after its last commit (365 days)
 - the score that puts a vulnerability in the summary (9.0)
+
+### Accept a finding
+
+When you looked at a finding and it's fine, say why, and it stays out of the report until the day you choose:
+
+```toml
+[[accept]]
+id = "CVE-2026-0001"     # or the name of a rule, such as "use-of-md5"
+reason = "We never give it input from outside"
+repo = "my-app"          # optional, and file = "tools/*" too
+until = 2027-06-30       # optional
+```
+
+The end of the report lists what you accepted, so it's never forgotten.
+
+## How accurate it is
+
+Measured on 30 December 2026, with the default settings:
+
+| What | Measured on | Result |
+| --- | --- | --- |
+| Leaked keys | [CredData](https://github.com/Samsung/CredData), 69 of its open-source repos with 2,366 labelled secrets, most of them test values | 94% of the labelled matches listed as likely keys were real. It found 24% of the secrets. Most of the others are short passwords and formats that Gitleaks has no rule for |
+| Risky code, Java | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkJava) 1.2, 2,740 cases | Found 69% of the holes, and flagged 39% of the safe cases |
+| Risky code, Python | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkPython) 0.1, 1,230 cases | Found 11% of the holes, and flagged 1% of the safe cases |
+| Vulnerable packages | `npm audit`, on 38 `package-lock.json` files | Listed 3,839 of the 3,847 vulnerabilities that npm reports, and 61 that it doesn't |
+
+So treat the package results as close to complete, and the others as a strong first look. **A clean report isn't proof that your code is safe**, above all in Python. To repeat the code measurements, run `.venv/bin/python tests/benchmark.py`.
 
 ## Privacy
 
 - Vulnt only reads from GitHub. It never pushes, merges or comments, and it never runs code from the repos it scans.
 - For a key that isn't on the main branch any more, the report says which other branches still have it, or that it's only in the history. Revoke it either way, because anyone who can read the repo can read its history.
-- Likely keys are hidden in the report and results. If one is still there, Vulnt stops without saving.
+- Keys are hidden in the report and results, also the unlikely ones. If one is still there, Vulnt stops without saving.
 - **Reports contain lines of your private code.** Read one before you share it, and don't run Vulnt where the output is public, such as GitHub Actions in a public repo.
 
 ## Limits
 
 - A full scan covers the repos that your own account owns. Scan organizations and other people's repos by name.
-- It reads updates from the Renovate app that Mend hosts on GitHub, not one you run yourself.
-- `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found.
-- It shows what brings a package in for `bun.lock`, `package-lock.json`, `npm-shrinkwrap.json` and `uv.lock`.
+- It reads updates from Dependabot and from the Renovate app that Mend hosts on GitHub, not one you run yourself.
+- Short or simple passwords, and passwords inside a database address, are mostly not found.
+- Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
+- Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
+- `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked.
+- It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo.
 - It doesn't check Swift and CocoaPods packages.
-- A comment such as `gitleaks:allow`, or a scanner's ignore file in one of your repos, still hides findings there.
 
 ## Work on Vulnt
 

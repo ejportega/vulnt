@@ -1,5 +1,5 @@
 """One scan: update the copies, run every tool, and save the results only when all of it worked."""
-import datetime, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
+import collections, datetime, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from . import code, compare, cves, keys, repos as github, setup, updates
 
@@ -100,9 +100,13 @@ def scan(root, choices, say, target=""):
     say("Downloading the newest rules")
     semgrep_rules, gitleaks_rules = github.fetch_rules(shared, warnings.append)
     exploited = github.fetch_exploited(shared, warnings.append)
-    files = {r: github.files_in(folder(r)) for r in repos}
+    def each(work, some):
+        """{repo: result}, for many repos at once"""
+        with ThreadPoolExecutor(8) as pool:
+            return dict(zip(some, pool.map(work, some)))
+    files = each(lambda r: github.files_in(folder(r)), repos)
     ready = [r for r in repos if files[r]]
-    last = {r: github.last_work(folder(r)) for r in repos}
+    last = each(lambda r: github.last_work(folder(r)), repos)
     active = {r: one or bool(last[r]) and (today - datetime.date.fromisoformat(last[r])).days <= choices["repos"]["active_days"] for r in repos}  # a repo that you ask for gets the full report
     matches, places, secrets, says = [], [], set(), keys.rule_texts(gitleaks_rules)
 
@@ -134,11 +138,11 @@ def scan(root, choices, say, target=""):
     else:
         say("Trying out the open updates")
         pulls, texts, state, whole = updates.read(owner, repos, files, home, keep, warnings.append, f"repo:{owner}/{next(iter(repos))}" if one else f"user:{owner}")
-    days = {r: cves.days_changed(folder(r), today) for r in ready if active[r]}
-    for r in ready:
-        versions[(r, "now")] = shelf.add(folder(r), "HEAD")
-        for day, commit in days.get(r, {}).items():
-            versions[(r, day)] = shelf.add(folder(r), commit)
+    days = each(lambda r: cves.days_changed(folder(r), today), [r for r in ready if active[r]])
+    def keep_all(r):
+        for version, tree in {**days.get(r, {}), "now": "HEAD"}.items():
+            versions[(r, version)] = shelf.add(folder(r), tree)
+    each(keep_all, ready)
 
     say("Running Gitleaks, Semgrep, zizmor and OSV-Scanner")
     key_rules = keys.wider(gitleaks_rules, f"{tmp}/gitleaks.toml", choices["keys"])
@@ -180,8 +184,7 @@ def scan(root, choices, say, target=""):
                 if (why := next((w for b, w in broken.items() if b.endswith(f"/trial/{place}")), None)):
                     failed(r, f"OSV-Scanner could not read {f}, so its packages weren't checked ({why})")
     now = {r: list(found.get((r, "now"), {}).values()) for r in repos}
-    for r in repos:
-        cves.explain(now[r], folder(r))
+    each(lambda r: cves.explain(now[r], folder(r)), repos)
     updates.compare(pulls, texts, found, now)
     if accepted.rules:  # an update's text can name one again
         now = {r: [h for h in now[r] if h["files"] or not accepted.has(r, h["ids"], [])] for r in now}
@@ -189,10 +192,12 @@ def scan(root, choices, say, target=""):
     holes.sort(key=lambda h: (not h["active"], not h["cve"].startswith("MAL-"), not h["exploited"], h["development"], -(h["score"] or 0), h["repo"].lower(), h["package"], h["cve"]))
     matches.sort(key=lambda m: (["Key", "Code", "Unlikely key"].index(m["kind"]), m["test"], -code.ORDER.index(m["level"]) if m["level"] else 0, m["visibility"] != "Public", -m["places"], m["repo"], m["rule"], m["file"]))
 
-    rows = []
+    rows, commits, counts = [], each(lambda r: int(github.git(folder(r), "rev-list", "--all", "--count") or 0), repos), collections.Counter()
+    for x in matches:
+        counts[x["repo"], x["kind"]] += x["places"]
     for r, m in repos.items():
-        count = lambda kind: sum(x["places"] for x in matches if x["repo"] == r and x["kind"] == kind)
-        rows.append({**{k: v for k, v in m.items() if k != "from"}, "active": active[r], "last": last[r], "commits": int(github.git(folder(r), "rev-list", "--all", "--count") or 0), "files": len(files[r]), "packages": len(packages.get(r, ())),
+        count = lambda kind: counts[r, kind]
+        rows.append({**{k: v for k, v in m.items() if k != "from"}, "active": active[r], "last": last[r], "commits": commits[r], "files": len(files[r]), "packages": len(packages.get(r, ())),
                      "keys": count("Key"), "code": count("Code"), "unlikely": count("Unlikely key"), "cves": len(now[r]),
                      **{f"cves_{l.lower()}": sum(h["severity"] == l for h in now[r]) for l in cves.LEVELS},
                      "renovate": state[r][0], "renovate_link": state[r][1], **setup.read(home, r, files[r], state[r][0], packages.get(r)), "loose": sorted({n for place in versions.get((r, "now"), {}).values() for n in shelf.loose.get(place, [])}),

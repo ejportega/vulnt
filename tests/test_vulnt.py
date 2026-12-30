@@ -171,7 +171,8 @@ def test_results_with_a_key_are_never_saved(tmp_path):
 def test_failed_tool_keeps_the_last_results(monkeypatch, tmp_path):
     monkeypatch.setattr(code.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 2, "", "boom"))
     with pytest.raises(SystemExit, match="boom"):
-        code.semgrep_matches(str(tmp_path), list("abcdef"), "r.yml", set(), str(tmp_path), {}, print, lambda *a: None)
+        (tmp_path / "r.yml").write_text("")
+        code.semgrep_matches(str(tmp_path / "home"), list("abcdef"), str(tmp_path / "r.yml"), set(), str(tmp_path), {}, print, lambda *a: None)
     with pytest.raises(SystemExit, match="boom"):
         list(code.in_groups(lambda group: code.zizmor(str(tmp_path), group), list("abcdef"), lambda *a: None))
 
@@ -303,6 +304,21 @@ def test_rules_that_share_a_name_are_all_used(tmp_path):
     kept = code.choose_rules(str(tmp_path), str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
     assert [r["id"] for r in kept] == ["java.crypto.weak-hash.weak-hash", "kotlin.crypto.weak-hash.weak-hash"]
     assert code.short(kept[0]["id"]) == "weak-hash" and code.rule_texts(kept)[kept[0]["id"]]["level"] == "High"
+
+def test_semgrep_is_not_run_again_for_the_same_code(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    commit(a__py="one\ntwo\n")
+    ran, choices = [], {"skip_files": [], "skip_folders": []}
+    report = {"results": [{"path": "demo/a.py", "check_id": "tmp.x.py.weak", "start": {"line": 2}, "end": {"line": 2}}], "errors": [{"path": "demo/a.py", "level": "warn"}], "paths": {"scanned": ["demo/a.py"]}}
+    monkeypatch.setattr(code, "semgrep", lambda home, group, *a: ran.append(group) or (report, ""))
+    look = lambda: code.semgrep_matches(str(tmp_path), ["demo"], str(rules), {"py.weak"}, str(tmp_path), choices, lambda w: None, pytest.fail)
+    assert look() == look() == ({("demo", "py.weak"): {("a.py", 2)}}, {"demo/a.py"}) and len(ran) == 1
+    commit(a__py="one\ntwo\nthree\n"); look()
+    rules.write_text("other"); look()
+    assert len(ran) == 3
+    report["errors"][0]["type"] = "Timeout"
+    commit(a__py="four\nfive\n"); look(); look()
+    assert len(ran) == 5  # it ran out of time, so it gets another try
 
 def test_one_bad_repo_does_not_stop_the_others():
     failed, run = [], lambda group: (None, "boom") if "bad" in group else (group, "")

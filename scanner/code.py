@@ -1,9 +1,10 @@
 """Finds risky code with Semgrep's public security rules, and risky GitHub Actions workflows with zizmor, in the latest version of each repo."""
-import collections, fnmatch, glob, json, os, re, subprocess
+import collections, fnmatch, glob, hashlib, json, os, re, subprocess
 from collections import defaultdict
+from importlib import metadata
 import yaml
 from .keys import in_tests, shown
-from .repos import PLAIN, blame
+from .repos import PLAIN, blame, git
 
 LANGUAGES = {"py": "python", "js": "javascript", "jsx": "javascript", "mjs": "javascript", "cjs": "javascript", "ts": "typescript", "tsx": "typescript", "java": "java", "kt": "kotlin", "php": "php",
              "go": "go", "rb": "ruby", "cs": "csharp", "c": "c", "cpp": "cpp", "rs": "rust", "swift": "swift", "sh": "bash", "scala": "scala", "dart": "dart", "liquid": "liquid", "gd": "gdscript"}
@@ -41,13 +42,13 @@ def own_ignores(home, repo, files, skip):
         if os.path.basename(f) == ".semgrepignore" and os.path.isfile(f"{home}/{repo}/{f}"):
             os.remove(f"{home}/{repo}/{f}")
     with open(f"{home}/{repo}/.semgrepignore", "w") as out:
-        out.write("".join(f"{s}\n" for s in skip))
+        out.write("".join(f"{s}\n" for s in [".git/", *skip]))
 
 def semgrep(home, repos, rules, tmp):
-    """Semgrep's own report for these repos; None when it failed, and why."""
+    """Semgrep's own report for these repos; None when it failed, and why. A copy holds only what is in Git, so .gitignore has nothing to add."""
     out = f"{tmp}/semgrep.json"
     try:
-        p = subprocess.run(["semgrep", "scan", "--metrics", "off", "--disable-version-check", "--disable-nosem", "--json", "--quiet", "--timeout", "20", "--timeout-threshold", "0", "--max-target-bytes", str(BIG),
+        p = subprocess.run(["semgrep", "scan", "--metrics", "off", "--disable-version-check", "--disable-nosem", "--no-git-ignore", "--json", "--quiet", "--timeout", "20", "--timeout-threshold", "0", "--max-target-bytes", str(BIG),
                             "--config", rules, "--output", out, "--", *repos], cwd=home, env=PLAIN, capture_output=True, text=True, timeout=3600)
         if p.returncode:
             return None, (p.stderr or p.stdout).strip()[-1500:]
@@ -59,7 +60,7 @@ def semgrep(home, repos, rules, tmp):
         if os.path.exists(out):
             os.remove(out)
 
-def in_groups(run, repos, failed, size=50):
+def in_groups(run, repos, failed, size=200):
     """Runs a scanner on groups of repos. When a group fails, each of its repos gets its own try, so one bad repo can't spoil the rest."""
     worked, misses = False, 0
     def one(r, why):
@@ -85,24 +86,68 @@ def in_groups(run, repos, failed, size=50):
                 else:
                     one(r, why)
 
+def by_repo(report, group):
+    """{repo: what Semgrep found and read in it}, with only the names of rules, files and lines."""
+    split = lambda path: path.removeprefix("./").partition("/")[::2]
+    found = {r: {"results": [], "unread": [], "scanned": [], "slow": False} for r in group}
+    for x in report["results"]:
+        r, f = split(x["path"])
+        found[r]["results"].append([x["check_id"], f, x["start"]["line"], x["end"]["line"]])
+    for e in report["errors"]:
+        r, f = split(e.get("path") or "")
+        if r in found and e.get("level") != "info":
+            found[r]["unread"].append(f)
+            found[r]["slow"] |= "timeout" in str(e.get("type")).lower()
+    for p in report.get("paths", {}).get("scanned", []):
+        r, f = split(p)
+        if r in found:
+            found[r]["scanned"].append(f)
+    return found
+
 def semgrep_matches(home, ready, rules, names, tmp, choices, warn, failed):
-    """({(repo, rule): {(file, line)}}, {the files it read}) from Semgrep. names: the rules' full names"""
+    """({(repo, rule): {(file, line)}}, {the files it read}) from Semgrep. names: the rules' full names.
+    What it said about a repo is kept, and used again as long as the repo, the rules and Semgrep are the same."""
     spots, unread, scanned = defaultdict(set), set(), set()
     def full(check):  # Semgrep puts the folder of the rules file in front
         parts = check.split(".")
         return next((n for i in range(len(parts)) if (n := ".".join(parts[i:])) in names), check)
-    for report in in_groups(lambda group: semgrep(home, group, rules, tmp), ready, failed):
-        unread |= {e["path"].removeprefix("./") for e in report["errors"] if e.get("path", "").removeprefix("./").split("/")[0] in ready and e.get("level") != "info"}
-        scanned |= {p.removeprefix("./") for p in report.get("paths", {}).get("scanned", [])}
-        for x in report["results"]:
-            r, f = x["path"].removeprefix("./").split("/", 1)
-            rule, n = full(x["check_id"]), x["start"]["line"]
+    kept = f"{os.path.dirname(home)}/semgrep"
+    os.makedirs(kept, exist_ok=True)
+    for old in {f.removesuffix(".json") for f in os.listdir(kept)} - set(ready):
+        os.remove(f"{kept}/{old}.json")
+    with open(rules, "rb") as f:
+        setting = hashlib.sha1(f.read() + repr((metadata.version("semgrep"), choices.get("skip_folders"), BIG, 2)).encode()).hexdigest()
+    state = {r: f"{setting} {git(f'{home}/{r}', 'rev-parse', 'HEAD').strip()}" for r in ready}
+    found = {}
+    for r in ready:
+        try:
+            with open(f"{kept}/{r}.json") as f:
+                before = json.load(f)
+            if before["state"] == state[r]:
+                found[r] = before
+        except (OSError, ValueError, KeyError):
+            pass
+    def run(group):
+        report, why = semgrep(home, group, rules, tmp)
+        return (None, why) if report is None else (by_repo(report, group), "")
+    for part in in_groups(run, [r for r in ready if r not in found], failed):
+        for r, about in part.items():
+            found[r] = about
+            if about["slow"]:  # a busy computer can cause that, so the next scan tries again
+                continue
+            with open(f"{kept}/{r}.json", "w") as f:
+                json.dump({"state": state[r], **about}, f)
+    for r, about in found.items():
+        unread |= {f"{r}/{f}" for f in about["unread"]}
+        scanned |= {f"{r}/{f}" for f in about["scanned"]}
+        for check, f, n, end in about["results"]:
+            rule = full(check)
             lines = open(f"{home}/{r}/{f}", errors="replace").read().splitlines()
             here = lines[n - 1] if n <= len(lines) else ""
             if any(fnmatch.fnmatch(f, s) for s in choices["skip_files"]) or any(s["rule"] == short(rule) and re.search(s["line"], here) for s in choices.get("skip_lines", [])):
                 continue
             if re.fullmatch(r"[\s-]*run:\s*[|>][+-]?\s*", here):  # a workflow script block: point at the line inside it that takes the input
-                n = next((i for i in range(n, min(x["end"]["line"], len(lines)) + 1) if "${{" in lines[i - 1]), n)
+                n = next((i for i in range(n, min(end, len(lines)) + 1) if "${{" in lines[i - 1]), n)
             spots[(r, rule)].add((f, n))
     if unread:
         warn(f"Semgrep could not fully read {len(unread)} file{'s' * (len(unread) != 1)}, for example {min(unread)}")

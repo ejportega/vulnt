@@ -10,19 +10,19 @@
 <text class="r" x="22" y="202" xml:space="preserve">  1 likely key</text>
 <text class="t" x="22" y="222" xml:space="preserve">    old-bot (private): slack-bot-token in config.py, line 12, commit 3f9c2ab, only in the history</text>
 <text class="r" x="22" y="242" xml:space="preserve">  3 known vulnerabilities in active repos: 1 critical, 1 high and 1 medium</text>
-<text class="t" x="22" y="262" xml:space="preserve">    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42</text>
+<text class="t" x="22" y="262" xml:space="preserve">    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42 [development only]</text>
 <text class="g" x="22" y="282" xml:space="preserve">  2 updates ready to merge</text>
 <text class="t" x="22" y="302" xml:space="preserve">    storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability</text>
 <text class="t" x="22" y="322" xml:space="preserve">    checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities</text>
-<text class="y" x="22" y="342" xml:space="preserve">  1 place with risky code</text>
+<text class="y" x="22" y="342" xml:space="preserve">  1 place with risky code: 1 high</text>
 <text class="h" x="22" y="382" xml:space="preserve">VULNERABILITIES IN ACTIVE REPOS</text>
 <text class="d" x="22" y="402" xml:space="preserve">===============================</text>
-<text class="t" x="22" y="422" xml:space="preserve">  storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]</text>
-<text class="m" x="22" y="442" xml:space="preserve">      CVE-2021-44906: Prototype Pollution in minimist</text>
-<text class="m" x="22" y="462" xml:space="preserve">      Fix: 1.2.6, in pull request #42</text>
-<text class="m" x="22" y="482" xml:space="preserve">      Comes with: mkdirp</text>
-<text class="h" x="22" y="522" xml:space="preserve">UPDATES FROM RENOVATE</text>
-<text class="d" x="22" y="542" xml:space="preserve">=====================</text>
+<text class="t" x="22" y="422" xml:space="preserve">  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium</text>
+<text class="m" x="22" y="442" xml:space="preserve">      CVE-2021-23337 and 1 more</text>
+<text class="m" x="22" y="462" xml:space="preserve">      Fix: 4.17.21, in pull request #17</text>
+<text class="t" x="22" y="482" xml:space="preserve">  storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]</text>
+<text class="h" x="22" y="522" xml:space="preserve">UPDATES FROM RENOVATE AND DEPENDABOT</text>
+<text class="d" x="22" y="542" xml:space="preserve">====================================</text>
 <text class="g" x="22" y="562" xml:space="preserve">  Ready to merge</text>
 <text class="t" x="22" y="582" xml:space="preserve">    storefront #42: Update dependency minimist to v1.2.6 [security]</text>
 <text class="m" x="22" y="602" xml:space="preserve">      Patch, 6 passed, opened 2026-12-26</text>

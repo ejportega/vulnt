@@ -223,13 +223,14 @@ def explain(holes, folder):
 def history(days, found, now, today):
     """One row per day: how many known holes the active repos had, judged by what is known today."""
     rows, state = [], {}
+    count = lambda holes: collections.Counter(h["severity"] for h in (holes.values() if isinstance(holes, dict) else holes))
     for day in sorted({d for r in days for d in days[r]} | {today}):
         for r in days:
             if day in days[r]:
-                state[r] = found.get((r, day), {})
+                state[r] = count(found.get((r, day), {}))
         if day == today:
-            state = {r: now.get(r, []) for r in days}
-        n = collections.Counter(h["severity"] for holes in state.values() for h in (holes.values() if isinstance(holes, dict) else holes))
+            state = {r: count(now.get(r, [])) for r in days}
+        n = sum(state.values(), collections.Counter())
         rows.append({"day": day, "total": sum(n.values()), **{l.lower(): n[l] for l in LEVELS}})
     return rows
 

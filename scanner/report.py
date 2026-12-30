@@ -131,7 +131,7 @@ def render(d):
             for m in ms:
                 say(f"    {m['repo']} ({m['visibility'].lower()})" + (f", expired {m['expires']}" if m["expires"] and kind == "Unlikely key" else "") + ("  [tests, examples or docs]" if m.get("test") else ""))
                 for p in places[m["id"]]:
-                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else f"  commit {p.get('commit', '')}, {still(p)}"), f"        {p['code']}")
+                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else f"  commit {p.get('commit', '')}, {still(p)}"), *([f"        {p['code']}"] if p["code"].strip() else []))
         if not found:
             say("  None found.")
 
