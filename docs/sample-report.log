@@ -7,11 +7,11 @@ SUMMARY
   1 likely key
     old-bot (private): slack-bot-token in config.py, line 12, commit 3f9c2ab, only in the history
   3 known vulnerabilities in active repos: 1 critical, 1 high and 1 medium
-    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42
+    storefront: minimist 1.2.5, score 9.8, fixed in 1.2.6, in pull request #42 [development only]
   2 updates ready to merge
     storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability
     checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities
-  1 place with risky code
+  1 place with risky code: 1 high
 
   Read 812 files, 1,904 commits and 1,127 packages. 2 of 3 repos are active: a person committed in the last 365 days.
 
@@ -36,9 +36,11 @@ still be read from the history, so revoke it even if the file is gone.
 
 RISKY CODE
 ==========
-Found by Semgrep and zizmor in the latest version of each repo. The descriptions are theirs.
+Found by Semgrep and zizmor in the latest version of each repo, most serious first. The descriptions and
+levels are theirs. These are places to look at, not proof of a hole. 14 code files left out: tests, copied-in
+libraries, minified and very large files.
 
-  run-shell-injection / template-injection  [Semgrep, zizmor]  1 place
+  run-shell-injection / template-injection  [Semgrep, zizmor, high]  1 place
   Using variable interpolation `${{...}}` with `github` context data in a `run:` step could allow an attacker
   to inject their own code into the runner.
     storefront (private)
@@ -48,26 +50,29 @@ Found by Semgrep and zizmor in the latest version of each repo. The descriptions
 
 UNLIKELY KEYS
 =============
-These match a key pattern, but the text isn't random enough or the token has expired.
+These match a key pattern, but the text looks like a placeholder or isn't random enough, or the token has
+expired.
 
   None found.
 
 
 VULNERABILITIES IN ACTIVE REPOS
 ===============================
-One entry per package, worst first. Found by OSV-Scanner. Every CVE is listed in results/cves.json.
+One entry per package: malicious ones and those that attackers use first, then what you ship before what you
+only use in development, then by score. Found by OSV-Scanner. Attacks are from CISA's list. Every CVE is
+listed in results/cves.json.
 
+  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium
+      CVE-2021-23337 and 1 more
+      Fix: 4.17.21, in pull request #17
   storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]
       CVE-2021-44906: Prototype Pollution in minimist
       Fix: 1.2.6, in pull request #42
       Comes with: mkdirp
-  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium
-      CVE-2021-23337 and 1 more
-      Fix: 4.17.21, in pull request #17
 
 
-UPDATES FROM RENOVATE
-=====================
+UPDATES FROM RENOVATE AND DEPENDABOT
+====================================
   Ready to merge
     storefront #42: Update dependency minimist to v1.2.6 [security]
       Patch, 6 passed, opened 2026-12-26
@@ -114,7 +119,7 @@ REPOS
 
 LANGUAGES
 =========
-Semgrep used 484 security rules. A language with 0 rules isn't checked for risky code.
+Semgrep used 605 security rules. A language with 0 rules isn't checked for risky code.
 
   Language    Files  Repos  Rules
   ----------  -----  -----  -----

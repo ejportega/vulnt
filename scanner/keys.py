@@ -1,7 +1,7 @@
 """Finds leaked keys with Gitleaks, in every file and commit. The keys themselves stay in memory and are never written."""
-import base64, datetime, json, re, subprocess, tempfile, tomllib
+import base64, datetime, json, os, re, subprocess, tempfile, tomllib
 from collections import defaultdict
-from .repos import git
+from .repos import PLAIN, git
 
 RUN = re.compile(r"[A-Za-z0-9+/=_\-\\.]{16,}")
 
@@ -16,8 +16,10 @@ def expiry(text):
 def secret_like(run):
     return len(run) >= 20 and bool(re.search(r"\d", run)) and bool(re.fullmatch(r"[0-9a-fA-F]+", run) or (re.search(r"[a-z]", run) and re.search(r"[A-Z]", run)))
 
-def shown(line, is_key=False):
-    """One line of code, with anything that looks like a secret hidden."""
+def shown(line, is_key=False, secret=""):
+    """One line of code, with anything that looks like a secret hidden, and with this secret hidden however it looks."""
+    for p in sorted({secret.strip(), *parts(secret)} - {""}, key=len, reverse=True):
+        line = line.replace(p, "••••••••")
     line = RUN.sub(lambda m: "••••••••" if is_key or secret_like(m[0]) else m[0], line.strip())
     return line if len(line) <= 200 else line[:200] + "…"
 
@@ -37,22 +39,54 @@ def still_in(folder, token, files):
             found[f].append(refs[ref])
     return found
 
+# All branches and tags, and also what someone typed while solving a merge conflict, which a plain log leaves out.
+HISTORY = "--full-history --all --remerge-diff"
+
 def gitleaks(folder, config):
+    """Every match. A repo can't hide its own keys: its ignore file and its gitleaks:allow comments don't count."""
     with tempfile.TemporaryDirectory() as tmp:  # only this user can open it, and it is deleted straight away
         out = f"{tmp}/found.json"
-        subprocess.run(["gitleaks", "git", "--config", config, "--no-banner", "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "5",
-                        "--report-format", "json", "--report-path", out, folder], check=True, capture_output=True, timeout=1800)
+        subprocess.run(["gitleaks", "git", "--config", config, "--no-banner", "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "5", "--ignore-gitleaks-allow", "--log-opts", HISTORY,
+                        "--report-format", "json", "--report-path", out, f"{os.path.abspath(folder)}/.git"], check=True, capture_output=True, timeout=1800, cwd=tmp, env=PLAIN)
         return json.load(open(out)) or []
 
 def rule_texts(config):
     """What each Gitleaks rule looks for, in its makers' words."""
     return {r["id"]: {"says": r.get("description", ""), "more": ""} for r in tomllib.load(open(config, "rb")).get("rules", [])}
 
+HEX = re.compile(r"[0-9a-fA-F-]+")
+
+def wider(config, out, choices):
+    """Gitleaks' own rules, but with a lower bar for its broad key rule. It misses one in five keys of 32 characters in 0-9 and a-f, which look
+    less random because they use only 16 different ones. key_matches drops the other matches that this lets in."""
+    with open(out, "w") as f:
+        f.write(f"[extend]\npath = {json.dumps(os.path.abspath(config))}\n\n[[rules]]\nid = \"generic-api-key\"\nentropy = {min(choices['random_enough'], choices['random_enough_hex'])}\n")
+    return out
+
+def counts_up(secret):
+    """Whether hex text is mostly a row of numbers, such as 0a0b0c0d or 70717273, as test data often is."""
+    found = [int(secret[i:i + 2], 16) for i in range(0, len(secret) - 1, 2)] if re.fullmatch(r"[0-9a-fA-F]+", secret) else []
+    return len(found) > 7 and sum(b - a == 1 for a, b in zip(found, found[1:])) > len(found) * 0.6
+
+def made_up(secret, choices):
+    """Whether a match reads like a name or a placeholder, such as your-api-key-here or ed25519.PrivateKey, and not like a random key."""
+    if re.search(choices.get("placeholder") or r"(?!)", secret, re.I) or counts_up(secret):
+        return True
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", secret)
+    return not re.search(r"\d", secret) and len(words) > 1 and sum(map(len, words)) / len(words) >= 4
+
+def in_tests(file):
+    """Whether a file is a test, an example or documentation, going by its path."""
+    return bool(re.search(r"(^|[/._-])(tests?|specs?|__tests__|testdata|fixtures?|mocks?|examples?|samples?|demos?|docs?)([/._-]|$)", file, re.I))
+
 def key_matches(folder, config, choices):
     """(rows, secrets). One row per key: the same key in several files is one row with several places."""
     broad, today = set(choices["broad_rules"]), datetime.date.today().isoformat()
     by_text = defaultdict(list)
+    enough = lambda x: x["Entropy"] >= choices["random_enough_hex" if HEX.fullmatch(x["Secret"]) else "random_enough"]
     for x in gitleaks(folder, config):
+        if x["RuleID"] == "generic-api-key" and not enough(x):
+            continue
         by_text[x["Secret"]].append(x)
     exact = [s for s, xs in by_text.items() if any(x["RuleID"] not in broad for x in xs)]
     for s in list(by_text):  # a broad rule often matches the same key again, with a bit more or less around it
@@ -83,16 +117,17 @@ def key_matches(folder, config, choices):
             for p in places:
                 if p["file"] in files:
                     p["branches"] = branches.get(p["file"], [])
-        weak = (rule in broad and random < choices["random_enough"]) or bool(ends and ends < today)
+        weak = (rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices))) or bool(ends and ends < today)
         for p in places:
-            p["code"] = shown(p["code"], not weak)
-        row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "random": round(random, 1), "expires": ends, "places": places}
+            p["code"] = shown(p["code"], not weak, secret)
+        row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}
         if not weak:
             secrets |= parts(secret)
             rows.append(row)
         elif (same := unlikely.get((rule, places[0]["file"]))):  # unlikely ones are kept short: one row per rule and file
             known = {(p["file"], p["line"]) for p in same["places"]}
             same["places"] += [p for p in places if (p["file"], p["line"]) not in known]
+            same["test"] = same["test"] and row["test"]
             same["random"] = max(same["random"], row["random"])
         else:
             unlikely[(rule, places[0]["file"])] = row

@@ -1,17 +1,51 @@
 """Finds your repos on GitHub, keeps full copies of them up to date, and reads their files and history."""
-import datetime, json, os, re, shutil, subprocess, sys
+import datetime, json, os, re, shutil, subprocess, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 BOTS = re.compile(r"renovate|dependabot|github-actions|semantic-release|\[bot\]", re.I)
 
 def gh(path, *args):
-    """One read from GitHub's API; None when this sign-in can't read it."""
-    p = subprocess.run(["gh", "api", "-X", "GET", path, *args], capture_output=True, text=True)
-    return json.loads(p.stdout) if p.returncode == 0 else None
+    """One read from GitHub's API; None when this sign-in can't read it. Waits and tries again when GitHub is busy or limits the speed."""
+    for wait in (3, 15, 45, 0):
+        p = subprocess.run(["gh", "api", "-X", "GET", path, *args], capture_output=True, text=True)
+        if p.returncode == 0:
+            return json.loads(p.stdout)
+        if not wait or (re.search(r"HTTP 4\d\d", p.stderr) and not re.search(r"HTTP 429|rate limit", p.stderr, re.I)):
+            return None
+        time.sleep(wait)
+
+# Reading a copy never depends on your own Git settings, which could change what git prints.
+PLAIN = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 def git(folder, *args):
-    return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, errors="replace").stdout
+    return subprocess.run(["git", "-C", folder, *args], env=PLAIN, capture_output=True, text=True, errors="replace").stdout
+
+def blobs(folder, ids):
+    """{id: bytes} for many versions of files at once."""
+    ids, out = list(dict.fromkeys(ids)), {}
+    data = subprocess.run(["git", "-C", folder, "cat-file", "--batch"], env=PLAIN, input="".join(f"{i}\n" for i in ids).encode(), capture_output=True).stdout
+    at = 0
+    for i in ids:
+        head, _, _ = data[at:at + 200].partition(b"\n")
+        at += len(head) + 1
+        if head.endswith(b" missing") or not head:
+            continue
+        size = int(head.split()[2])
+        out[i] = data[at:at + size]
+        at += size + 1
+    return out
+
+def local(path):
+    """(the folder's name, that one repo) for a repo on this computer. Its latest commit is scanned, from a copy."""
+    top = git(path, "rev-parse", "--show-toplevel").strip()
+    if not top:
+        sys.exit(f"{path} isn't in a Git repo")
+    if not git(top, "rev-parse", "--verify", "-q", "HEAD").strip():
+        sys.exit(f"{top} has no commits yet")
+    m = re.fullmatch(r"(?:https://(?:[^@/]*@)?github\.com/|(?:ssh://)?git@github\.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?", git(top, "remote", "get-url", "origin").strip())
+    name = os.path.basename(top)
+    return name, {name: {"repo": name, "url": f"https://github.com/{m[1]}" if m else "", "from": top, "visibility": "Local", "fork": False}}
 
 def about(r):
     return {"repo": r["name"], "url": r["html_url"], "visibility": "Private" if r["private"] else "Public", "fork": r["fork"]}
@@ -58,7 +92,7 @@ def run(*args):
 
 def update(folder, url):
     """A full copy whose files match GitHub's default branch. Returns '' or the reason it failed."""
-    if not os.path.isdir(f"{folder}/.git"):
+    if not os.path.isdir(f"{folder}/.git") or not run("-C", folder, "remote").stdout.strip():  # none, or the empty stand-in from a scan that couldn't download it
         shutil.rmtree(folder, ignore_errors=True)
         # links are written as plain files, so a repo can't point the scan at files outside its own folder
         p = run("clone", "-q", "-c", "core.symlinks=false", url, folder)
@@ -77,17 +111,19 @@ def update(folder, url):
     return p.stderr.strip() or "checkout failed" if p.returncode else ""
 
 def sync(repos, home, tries=3):
+    """Updates every copy. Returns {repo: why} for those that GitHub didn't give; the others go on."""
     os.makedirs(home, exist_ok=True)
     for old in set(os.listdir(home)) - set(repos):
         shutil.rmtree(f"{home}/{old}")  # no longer yours or on GitHub
     left, why = list(repos), {}
-    for _ in range(tries):
+    for n in range(tries):
+        time.sleep(3 * n)
         with ThreadPoolExecutor(8) as pool:
-            why = {r: e for r, e in zip(left, pool.map(lambda r: update(f"{home}/{r}", repos[r]["url"]), left)) if e}
+            why = {r: next((l for l in e.splitlines() if l.startswith("fatal: ")), e.splitlines()[-1]).removeprefix("fatal: ") for r, e in zip(left, pool.map(lambda r: update(f"{home}/{r}", repos[r].get("from") or repos[r]["url"]), left)) if e}
         left = list(why)
         if not left:
-            return
-    sys.exit("These repos could not be read, so the last results were kept:\n" + "\n".join(f"  {r}: {e.splitlines()[-1]}" for r, e in why.items()))
+            break
+    return why
 
 def fetch_rules(work, warn):
     """The newest public patterns. The last good copy stays when they can't be downloaded."""
@@ -103,6 +139,24 @@ def fetch_rules(work, warn):
         else:
             sys.exit(f"The rules from {url} could not be downloaded")
     return semgrep, f"{gitleaks}/config/gitleaks.toml"
+
+KEV = "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"
+
+def fetch_exploited(work, warn):
+    """The CVEs that attackers are known to use, from the list that the US cyber security agency CISA keeps on GitHub."""
+    path = f"{work}/exploited.json"
+    try:
+        with urllib.request.urlopen(KEV, timeout=60) as r:
+            ids = sorted(v["cveID"] for v in json.load(r)["vulnerabilities"])
+        with open(path, "w") as f:
+            json.dump(ids, f)
+    except (OSError, ValueError, KeyError):
+        if not os.path.exists(path):
+            warn("CISA's list of exploited vulnerabilities could not be downloaded, so the report can't say which ones attackers use")
+            return set()
+        warn("CISA's newest list of exploited vulnerabilities could not be downloaded, so the last copy was used")
+        ids = json.load(open(path))
+    return set(ids)
 
 def files_in(folder):
     return [f for f in git(folder, "ls-files", "-z").split("\0") if f]

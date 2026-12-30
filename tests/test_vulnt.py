@@ -1,5 +1,5 @@
 """Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
-import datetime, json, random, shutil, string, subprocess
+import datetime, json, os, random, shutil, string, subprocess, tomllib
 import pytest
 from scanner import __main__ as command, code, compare, cves, keys, report, repos as github, scan, setup, tree, updates
 
@@ -22,23 +22,23 @@ BODY = """This PR contains the following updates:
 
 </details>
 """
-CHOICES = {"broad_rules": ["generic-api-key", "private-key"], "random_enough": 5.0}
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHOICES = tomllib.load(open(f"{ROOT}/vulnt.toml", "rb"))["keys"]
 
 def osv(name="left-pad", version="1.0.0", ids=("GHSA-aaaa-bbbb-cccc",), aliases=("CVE-2026-0001",), score="9.8", events=({"introduced": "0"}, {"fixed": "1.2.0"})):
     return {"source": {"path": "/work/repos/demo/web/package-lock.json"}, "packages": [{"package": {"name": name, "version": version, "ecosystem": "npm"}, "groups": [{"ids": list(ids), "aliases": list(aliases), "max_severity": score}],
             "vulnerabilities": [{"id": ids[0], "summary": "Left pad lets anyone in", "affected": [{"package": {"name": name}, "ranges": [{"type": "SEMVER", "events": list(events)}]}]}]}]}
 
-def read(*results):
-    packages, found = cves.by_place(list(results), "/work")
-    return packages, {place: list(holes.values()) for place, holes in found.items()}
+def read(*results, exploited=()):
+    return cves.gather({"web/package-lock.json": "demo/web/package-lock.json"}, cves.by_file(list(results), "/work/repos", set(exploited)))
 
-def holes_of(*results):
-    return read(*results)[1]["repos/demo"]
+def holes_of(*results, **more):
+    return list(read(*results, **more)[1].values())
 
 def test_vulnerability_row():
     packages, found = read(osv())
-    assert packages == {"repos/demo": {("left-pad", "1.0.0")}}
-    assert [(h["cve"], h["score"], h["severity"], h["fixed_in"], h["files"]) for h in found["repos/demo"]] == [("CVE-2026-0001", 9.8, "Critical", "1.2.0", ["web/package-lock.json"])]
+    assert packages == {("left-pad", "1.0.0")}
+    assert [(h["cve"], h["score"], h["severity"], h["fixed_in"], h["files"]) for h in found.values()] == [("CVE-2026-0001", 9.8, "Critical", "1.2.0", ["web/package-lock.json"])]
 
 def test_fix_comes_from_the_range_in_use():
     events = ({"introduced": "0"}, {"fixed": "1.9.5"}, {"introduced": "2.0.0"}, {"fixed": "2.0.10"})
@@ -68,11 +68,11 @@ def test_state_of_an_update():
 def test_trial_merge_shows_what_an_update_fixes():
     row = {"id": "1", "repo": "demo", "number": 7, "status": "Open", "state": "Ready to merge", "tried": True, "changes": [], "link": "https://github.com/me/demo/pull/7", "security": False, "fixes": 0, "adds": 0, "plans": 0, "plans_security": 0, "title": "x"}
     fixed, left = {"package": "a", "cve": "CVE-1", "ids": ["CVE-1"], "update": ""}, {"package": "b", "cve": "CVE-2", "ids": ["CVE-2"], "update": ""}
-    updates.compare([row], {"1": ""}, {"trial/pull~demo~7": {1: left, 2: {"package": "c", "cve": "CVE-3"}}}, {"demo": [fixed, left]})
+    updates.compare([row], {"1": ""}, {("demo", 7): {1: left, 2: {"package": "c", "cve": "CVE-3"}}}, {"demo": [fixed, left]})
     assert (row["fixes"], row["adds"], fixed["update"], left["update"]) == (1, 1, row["link"], "")
 
 def test_history_keeps_a_repo_as_it_was_until_its_packages_change():
-    rows = cves.history({"a": {"2026-01-01": "x"}, "b": {"2026-01-02": "y"}}, {"trial/day~a~2026-01-01": {1: {"severity": "High"}}, "trial/day~b~2026-01-02": {1: {"severity": "Low"}}}, {"a": [], "b": [{"severity": "Low"}]}, "2026-01-03")
+    rows = cves.history({"a": {"2026-01-01": "x"}, "b": {"2026-01-02": "y"}}, {("a", "2026-01-01"): {1: {"severity": "High"}}, ("b", "2026-01-02"): {1: {"severity": "Low"}}}, {"a": [], "b": [{"severity": "Low"}]}, "2026-01-03")
     assert [(r["day"], r["total"], r["high"], r["low"]) for r in rows] == [("2026-01-01", 1, 1, 0), ("2026-01-02", 2, 1, 1), ("2026-01-03", 1, 0, 1)]
 
 def test_long_history_is_thinned_out():
@@ -95,7 +95,7 @@ def test_setup(tmp_path):
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / f).write_text(text)
     got = setup.read(str(tmp_path), "demo", [f[5:] for f in files if f.startswith("demo/")], "On", {("a", "1")})
-    assert got == {"setup_alerts": "yes", "setup_lock": "yes", "setup_checks": "yes", "actions": 2, "actions_pinned": 1}
+    assert got == {"setup_alerts": "yes", "setup_lock": "yes", "setup_checks": "yes", "actions": 2, "actions_pinned": 1, "unlocked": []}
 
 def test_update_size():
     size = lambda *changes, **more: updates.size_of({"status": "Open", "title": "Update x", "major": False, "changes": list(changes), **more})
@@ -171,9 +171,10 @@ def test_results_with_a_key_are_never_saved(tmp_path):
 def test_failed_tool_keeps_the_last_results(monkeypatch, tmp_path):
     monkeypatch.setattr(code.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 2, "", "boom"))
     with pytest.raises(SystemExit, match="boom"):
-        code.semgrep_matches(str(tmp_path), ["demo"], "r.yml", str(tmp_path), {}, print)
+        (tmp_path / "r.yml").write_text("")
+        code.semgrep_matches(str(tmp_path / "home"), list("abcdef"), str(tmp_path / "r.yml"), set(), str(tmp_path), {}, print, lambda *a: None)
     with pytest.raises(SystemExit, match="boom"):
-        code.workflow_matches(str(tmp_path), {"confidence": ["HIGH"]})
+        list(code.in_groups(lambda group: code.zizmor(str(tmp_path), group), list("abcdef"), lambda *a: None))
 
 def test_trial_merge_leaves_no_trace_and_sees_conflicts(repo, tmp_path):
     folder, _, commit = repo
@@ -187,12 +188,12 @@ def test_trial_merge_leaves_no_trace_and_sees_conflicts(repo, tmp_path):
     git(folder, "checkout", "-q", "-B", "main", base)
     copy = tmp_path / "copy"
     git(tmp_path, "clone", "-q", folder, copy)
-    row = {"repo": "demo", "number": 1, "conflicts": False, "tried": False}
-    assert updates.trial_merge(str(copy), row, str(tmp_path / "out"), pytest.fail) and row["tried"]
-    assert (tmp_path / "out/uv.lock").read_text() == "two\n" and (copy / "uv.lock").read_text() == "one\n"
+    got, row = [], {"repo": "demo", "number": 1, "conflicts": False, "tried": False}
+    assert updates.trial_merge(str(copy), row, lambda row, tree: got.append(tree), pytest.fail) and row["tried"]
+    assert git(copy, "show", f"{got[0]}:uv.lock") == "two" and (copy / "uv.lock").read_text() == "one\n"
     git(copy, "merge", "-q", git(folder, "rev-parse", "refs/pull/1/head"))
     row = {"repo": "demo", "number": 2, "conflicts": False, "tried": False}
-    updates.trial_merge(str(copy), row, str(tmp_path / "out2"), pytest.fail)
+    updates.trial_merge(str(copy), row, lambda *a: pytest.fail("kept"), pytest.fail)
     assert row["conflicts"] and not row["tried"] and "refs/vulnt" not in git(copy, "for-each-ref")
 
 # ---------- changes and the report ----------
@@ -222,7 +223,7 @@ def test_report():
 def test_command_line():
     for args, wanted in (([], (False, "")), (["report"], (True, "")), (["--org", "acme"], (False, "acme")), (["report", "--org=acme"], (True, "acme")), (["acme/web.js"], (False, "acme/web.js")),
                          (["report", "acme/.github"], (True, "acme/.github")), (["--org", "acme/web"], (False, "acme/web")), (["report", "--org", "acme/web"], (True, "acme/web")), (["https://github.com/acme/web/"], (False, "acme/web")), (["git@github.com:acme/web.git"], (False, "acme/web"))):
-        assert command.read(args) == wanted
+        assert command.read(args) == (*wanted, [])
     for wrong in (["--org"], ["--org", ""], ["--org", "../x"], ["--org", "a/b/c"], ["nonsense"], ["--help"], ["a/.."], ["../a"], ["a/b/c"], ["a/b", "c/d"], ["a/b", "--org", "c"]):
         with pytest.raises(SystemExit):
             command.read(wrong)
@@ -253,3 +254,188 @@ def test_report_names_the_target():
     assert report.render(data).startswith("VULNT REPORT\n")
     data["summary"]["target"] = "Acme"
     assert report.render(data).startswith("VULNT REPORT: Acme\n")
+
+# ---------- what a scan must never get wrong ----------
+
+needs_gitleaks = pytest.mark.skipif(not shutil.which("gitleaks"), reason="gitleaks isn't installed")
+
+def random_text(seed, letters, length):
+    pick = random.Random(seed)
+    return "".join(pick.choice(letters) for _ in range(length))
+
+@needs_gitleaks
+def test_ordinary_api_keys_are_likely_and_placeholders_are_not(repo):
+    folder, rules, commit = repo
+    real = [random_text(7, "0123456789abcdef", 32), random_text(2, string.ascii_letters + string.digits, 32), random_text(3, string.ascii_letters + string.digits, 24)]
+    commit(a__py="".join(f'api_key{n} = "{k}"\n' for n, k in enumerate(real)) + 'secret_key = "your-secret-key-goes-here-123"\n')
+    rows, secrets = keys.key_matches(str(folder), keys.wider(str(rules), str(rules) + ".wide", CHOICES), CHOICES)
+    assert set(real) <= secrets
+    assert [p["line"] for r in rows if r["kind"] == "Unlikely key" for p in r["places"]] in ([], [4])
+    assert not any(k in json.dumps(rows) for k in [*real, "your-secret-key-goes-here-123"])
+
+def test_made_up_keys():
+    made_up = lambda s: keys.made_up(s, CHOICES)
+    assert all(map(made_up, ("your-api-key-1", "changeme123456789", "EXAMPLEKEY12345", "xxxxxxxxxxxxxxxx", "${SECRET_TOKEN_1}", "settings.stripe.secretKey", "myServiceAccountName", "707172737475767778797a7b7c7d7e7f")))
+    assert not any(map(made_up, (fake_key(1), random_text(1, "0123456789abcdef", 40), "hR7-kq2_ZpWm9xTb4LsV")))
+
+@needs_gitleaks
+def test_a_repo_cannot_hide_its_keys(repo):
+    folder, rules, commit = repo
+    one, two = fake_key(1), fake_key(2)
+    commit(a__py=f'a = "{one}"  # gitleaks:allow\nb = "{two}"\n')
+    head = subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (folder / ".gitleaksignore").write_text(f"{head}:a.py:github-pat:2\n")
+    (folder / ".gitleaks.toml").write_text('[allowlist]\npaths = [".*"]\n')
+    assert {one, two} <= keys.key_matches(str(folder), str(rules), CHOICES)[1]
+
+@needs_gitleaks
+def test_key_typed_while_solving_a_conflict(repo):
+    folder, rules, commit = repo
+    git = lambda *a: subprocess.run(["git", "-C", folder, "-c", "user.name=T", "-c", "user.email=t@example.com", *a], capture_output=True)
+    commit(f="a\n"); git("checkout", "-qb", "side"); commit(f="b\n"); git("checkout", "-q", "-"); commit(f="c\n"); git("merge", "side")
+    commit(f=f'k = "{fake_key(5)}"\n')
+    assert fake_key(5) in keys.key_matches(str(folder), str(rules), CHOICES)[1]
+
+def test_rules_that_share_a_name_are_all_used(tmp_path):
+    rule = lambda lang: json.dumps({"rules": [{"id": "weak-hash", "languages": [lang], "message": "m", "severity": "ERROR", "pattern": "x", "metadata": {"category": "security", "confidence": "HIGH"}}]})
+    for lang in ("java", "kotlin"):
+        (tmp_path / lang / "crypto").mkdir(parents=True)
+        (tmp_path / lang / "crypto" / "weak-hash.yaml").write_text(rule(lang))
+    kept = code.choose_rules(str(tmp_path), str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
+    assert [r["id"] for r in kept] == ["java.crypto.weak-hash.weak-hash", "kotlin.crypto.weak-hash.weak-hash"]
+    assert code.short(kept[0]["id"]) == "weak-hash" and code.rule_texts(kept)[kept[0]["id"]]["level"] == "High"
+
+def test_semgrep_is_not_run_again_for_the_same_code(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    commit(a__py="one\ntwo\n")
+    ran, choices = [], {"skip_files": [], "skip_folders": []}
+    report = {"results": [{"path": "demo/a.py", "check_id": "tmp.x.py.weak", "start": {"line": 2}, "end": {"line": 2}}], "errors": [{"path": "demo/a.py", "level": "warn"}], "paths": {"scanned": ["demo/a.py"]}}
+    monkeypatch.setattr(code, "semgrep", lambda home, group, *a: ran.append(group) or (report, ""))
+    look = lambda: code.semgrep_matches(str(tmp_path), ["demo"], str(rules), {"py.weak"}, str(tmp_path), choices, lambda w: None, pytest.fail)
+    assert look() == look() == ({("demo", "py.weak"): {("a.py", 2)}}, {"demo/a.py"}) and len(ran) == 1
+    commit(a__py="one\ntwo\nthree\n"); look()
+    rules.write_text("other"); look()
+    assert len(ran) == 3
+    report["errors"][0]["type"] = "Timeout"
+    commit(a__py="four\nfive\n"); look(); look()
+    assert len(ran) == 5  # it ran out of time, so it gets another try
+
+def test_one_bad_repo_does_not_stop_the_others():
+    failed, run = [], lambda group: (None, "boom") if "bad" in group else (group, "")
+    assert list(code.in_groups(run, ["a", "bad", "b", "c"], lambda r, why: failed.append((r, why)), size=3)) == [["a"], ["b"], ["c"]]
+    assert failed == [("bad", "boom")]
+    with pytest.raises(SystemExit):  # a broken scanner is not a thousand bad repos
+        list(code.in_groups(lambda group: (None, "boom"), [str(n) for n in range(100)], lambda *a: None))
+
+def test_repos_that_could_not_be_downloaded_are_named(monkeypatch, tmp_path):
+    monkeypatch.setattr(github, "update", lambda folder, url: "first line\nno access" if url == "bad" else "")
+    monkeypatch.setattr(github.time, "sleep", lambda s: None)
+    assert github.sync({"a": {"url": "good"}, "b": {"url": "bad"}}, str(tmp_path / "home")) == {"b": "no access"}
+
+def test_versions_in_order():
+    order = ["0.9", "1.0.0-alpha.1", "1.0.0-rc.1", "1.0.0-rc.2", "1.0.0", "1.0.1", "1.2", "1.10.0"]
+    assert sorted(random.Random(1).sample(order, len(order)), key=cves.number) == order
+    assert cves.number("1.0") == cves.number("v1.0.0+build5")
+
+def test_requirements_without_an_exact_version_are_not_guessed():
+    text = "Django>=2.0\nflask==0.12  # old\nrequests\njinja2[async]==2.10 ; python_version < '4'\npip==9.0.1 \\\n    --hash=sha256:aa\nsix==1.*\n-r more.txt\n--index-url https://x\n"
+    exact, loose, more = cves.requirements(text)
+    assert [l.split("==")[0] for l in exact] == ["flask", "jinja2[async]", "pip"] and loose == ["Django", "requests", "six"] and more == ["more.txt"]
+
+def test_shelf_keeps_each_version_once_and_covers_every_kind(repo, tmp_path):
+    folder, _, commit = repo
+    (folder / "requirements").mkdir(); (folder / "node_modules" / "x").mkdir(parents=True)
+    files = {"gradle.lockfile": "a", "packages.lock.json": "b", "mix.lock": "c", "requirements/base.txt": "jinja2==2.10\n", "copy.txt": "six==1.0\n", "requirements.txt": "-r copy.txt\nflask==0.12\n",
+             "package-lock.json": '{"a": {"resolved": false}}', "node_modules/x/package-lock.json": "{}", "pom.xml": "<p/>", "yarn.lock": "same", "other.txt": "x"}
+    for f, text in files.items():
+        (folder / f).write_text(text)
+    commit(x="1")
+    commit(x="2")
+    shelf = cves.Shelf(str(tmp_path / "shelf"))
+    now = shelf.add(str(folder), "HEAD")
+    kept = set(shelf.kept)
+    assert set(now) == set(files) - {"node_modules/x/package-lock.json", "other.txt"}
+    assert shelf.add(str(folder), "HEAD~1") == now and shelf.kept == kept
+    assert json.loads((tmp_path / "shelf" / now["package-lock.json"]).read_text()) == {"a": {"resolved": ""}}
+    assert (tmp_path / "shelf" / now["copy.txt"]).read_text() == "six==1.0" and now["copy.txt"].endswith("/requirements.txt")
+
+def test_files_that_osv_scanner_cannot_read_are_reported(monkeypatch, tmp_path):
+    (tmp_path / "tmp").mkdir()
+    said = "Error running javascript/packagelockjson extractor: w/trial/abc/package-lock.json: could not extract: json: bad\ncould not load db for Maven ecosystem: unable to fetch\n"
+    monkeypatch.setattr(cves.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 128, "", said))
+    assert cves.osv_scanner(str(tmp_path), "trial", lambda w: None, "lists") == ([], {"w/trial/abc/package-lock.json": "json: bad"}, ["Maven"])
+
+def test_exploited_and_development():
+    hole = holes_of(osv(score="5.0"), exploited=["CVE-2026-0001"])[0]
+    assert hole["exploited"] and cves.malicious_or_bad(hole, 9.0)
+    result = osv(); result["packages"][0]["dependency_groups"] = ["dev"]
+    assert holes_of(result)[0]["development"] and not holes_of(osv())[0]["development"]
+
+def test_withdrawn_vulnerabilities_are_left_out():
+    result = osv(); result["packages"][0]["vulnerabilities"][0]["withdrawn"] = "2026-01-01T00:00:00Z"
+    assert holes_of(result) == []
+
+def test_ways_in_for_yarn_and_pnpm(tmp_path):
+    wanted = {("a", "1.0.0"): (["a"], False), ("t", "2.0.0"): (["t"], True), ("@s/b", "1.1.0"): (["t", "@s/b"], True)}
+    (tmp_path / "package.json").write_text('{"dependencies": {"a": "^1.0.0"}, "devDependencies": {"t": "^2.0.0"}}')
+    (tmp_path / "yarn.lock").write_text('# yarn lockfile v1\n\na@^1.0.0:\n  version "1.0.0"\n\nt@^2.0.0:\n  version "2.0.0"\n  dependencies:\n    "@s/b" "^1.0.0"\n\n"@s/b@^1.0.0":\n  version "1.1.0"\n')
+    assert tree.ways_in(str(tmp_path / "yarn.lock")) == wanted
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a: {specifier: ^1.0.0, version: 1.0.0}\n    devDependencies:\n      t: {specifier: ^2.0.0, version: 2.0.0(a@1.0.0)}\nsnapshots:\n  a@1.0.0: {}\n  t@2.0.0(a@1.0.0):\n    dependencies:\n      '@s/b': 1.1.0\n  '@s/b@1.1.0': {}\n")
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == wanted
+
+def test_package_lists_without_a_lock_file(tmp_path):
+    files = {"package.json": '{"dependencies": {"a": "1"}}', "sub/package.json": '{"dependencies": {"a": "1"}}', "sub/yarn.lock": "", "sub/deep/package.json": '{"devDependencies": {"a": "1"}}', "empty/package.json": '{"name": "x"}', "Podfile": "pod 'A'"}
+    for f, text in files.items():
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text(text)
+    assert setup.unlocked(str(tmp_path), list(files)) == ["package.json", "Podfile"]
+
+def test_dependabot_changes():
+    assert updates.dependabot_changes("Bump lodash from 4.17.20 to 4.17.21 in /web", "") == ["lodash 4.17.20 → 4.17.21"]
+    assert updates.dependabot_changes("Bump the npm group with 2 updates", "Updates `a` from 1.0.0 to 2.0.0\nUpdates `@s/b` from 1.0.0 to 1.0.1\n") == ["a 1.0.0 → 2.0.0", "@s/b 1.0.0 → 1.0.1"]
+
+def test_checks_that_never_started_are_not_a_pass(monkeypatch):
+    answers = {"check-runs": {"total_count": 1, "check_runs": [{"conclusion": "startup_failure", "name": "ci"}]}, "status": {"total_count": 0, "statuses": []}}
+    monkeypatch.setattr(updates, "gh", lambda path, *a: answers[path.rsplit("/", 1)[1]])
+    assert updates.checks("a/b", "c")["failed"] == 1
+
+def test_accepted_findings():
+    today = datetime.date(2026, 12, 30)
+    accepted = scan.Accepted([{"id": "CVE-1", "reason": "r", "repo": "app*"}, {"id": "rule", "reason": "r", "file": "tools/*"}, {"id": "CVE-2", "reason": "r", "until": datetime.date(2026, 12, 1)}], today)
+    assert accepted.has("app-1", ["CVE-1", "GHSA-1"], ["x"]) and not accepted.has("web", ["CVE-1"], ["x"])
+    assert accepted.has("web", ["rule"], ["tools/a.py"]) and not accepted.has("web", ["rule"], ["tools/a.py", "b.py"])
+    assert not accepted.has("web", ["CVE-2"], ["x"]) and [r["id"] for r in accepted.over] == ["CVE-2"] and [r["found"] for r in accepted.rows()] == [1, 1]
+    with pytest.raises(SystemExit):
+        scan.Accepted([{"id": "CVE-1"}], today)
+
+def test_a_repo_that_failed_is_not_a_change():
+    now, before = results(), results(matches=[], cves=[])
+    now["summary"]["incomplete"] = {"demo": ["Gitleaks failed"]}
+    assert compare.changes(before, now) == []
+    assert "NOT COMPLETE: 1 repo" in report.render(now | {"summary": now["summary"] | {"warnings": ["demo: Gitleaks failed"]}})
+
+def test_fail_on():
+    data = results()
+    for m in data["matches"]: m["level"] = ""
+    assert command.failing(data, ["keys"]) == ["1 likely key"] and command.failing(data, ["high"]) == ["1 known vulnerability"] and command.failing(data, []) == []
+    with pytest.raises(SystemExit):
+        command.read(["--fail-on", "everything"])
+
+def test_local_folder(repo, monkeypatch):
+    folder, _, commit = repo
+    commit(a="1")
+    monkeypatch.setenv("VULNT_FROM", str(folder.parent))
+    again, target, _ = command.read(["./demo"])
+    assert target == str(folder.resolve())
+    subprocess.run(["git", "-C", folder, "remote", "add", "origin", "git@github.com:acme/web.git"], check=True)
+    assert github.local(target)[1]["demo"]["url"] == "https://github.com/acme/web"
+    assert scan.folder_for("/v", "/a/demo") != scan.folder_for("/v", "/b/demo")
+
+def test_a_repo_that_failed_once_is_downloaded_next_time(repo, tmp_path):
+    folder, _, commit = repo
+    commit(a__py="one\n")
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    github.git(str(copy), "init", "-q")  # what a scan leaves when it could not download the repo
+    assert github.update(str(copy), str(folder)) == "" and (copy / "a.py").read_text() == "one\n"
+    assert "nowhere" in github.sync({"b": {"url": str(tmp_path / "nowhere")}}, str(tmp_path / "home"), tries=1)["b"]

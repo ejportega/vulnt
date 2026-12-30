@@ -1,7 +1,7 @@
 """Turns the results into the report log: plain text, the same in the terminal and in the file."""
 import datetime, re, textwrap
 from itertools import groupby
-from .cves import LEVELS, malicious_or_bad
+from .cves import LEVELS, malicious_or_bad, number as version_key
 from .updates import STATES
 
 clean = lambda s: re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ", str(s))  # text from a repo can't control the terminal
@@ -19,10 +19,7 @@ def by_package(holes):
     groups = {}
     for h in holes:
         groups.setdefault((h["repo"], h["package"], h["version"]), []).append(h)
-    return sorted(groups.values(), key=lambda g: (not any(h["cve"].startswith("MAL-") for h in g), -max(h["score"] or 0 for h in g), g[0]["repo"].lower(), g[0]["package"]))
-
-def version_key(v):
-    return [int(x) for x in re.findall(r"\d+", v)]
+    return sorted(groups.values(), key=lambda g: (not any(h["cve"].startswith("MAL-") for h in g), not any(h.get("exploited") for h in g), all(h["development"] for h in g), -max(h["score"] or 0 for h in g), g[0]["repo"].lower(), g[0]["package"]))
 
 def score(group):
     top = max((h["score"] for h in group if h["score"] is not None), default=None)
@@ -33,7 +30,7 @@ def fix(group):
     return max(fixes, key=version_key) if all(fixes) else "partly, " + max(fixes, key=version_key) if any(fixes) else "no fix yet"
 
 def worst(group):
-    top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), -(h["score"] or 0), h["cve"]))["cve"]
+    top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), not h.get("exploited"), -(h["score"] or 0), h["cve"]))["cve"]
     return top if len(group) == 1 else f"{top} and {len(group) - 1} more"
 
 def still(p):
@@ -55,7 +52,9 @@ def checks_in_words(p):
     c = p["checks"]
     if c is None:
         return "checks could not be read"
-    return ", ".join(f"{c[w]} {w}" for w in ("failed", "pending", "passed") if c[w]) or "no checks"
+    return ", ".join(f"{c[w]} {w}" for w in ("failed", "pending", "passed") if c[w]) or "no checks, so nothing has tested it"
+
+ATTACKED = "attackers are using this"
 
 def render(d):
     s, out = d["summary"], []
@@ -79,22 +78,30 @@ def render(d):
 
     keys = [m for m in d["matches"] if m["kind"] == "Key"]
     active = [h for h in d["cves"] if h["active"]]
-    bad = by_package([h for h in active if malicious_or_bad(h, s["cve_score"])])
+    bad = [g for g in by_package(active) if any(malicious_or_bad(h, s["cve_score"]) for h in g)]
     lost = [c for c in d["changes"] if c["what"] == "repo" and c["change"] == "Gone"]
     levels = mix([s[f"active_{l.lower()}"] for l in LEVELS])
     section("Summary")
-    say(f"  {n(s['keys'], 'likely key')}")
+    if s.get("incomplete"):
+        say(f"  NOT COMPLETE: {n(len(s['incomplete']), 'repo')} could not be checked in full. See the end of this report.", "")
+    tests = [m for m in keys if m.get("test")]
+    say(f"  {n(s['keys'], 'likely key')}" + (f", {'all' if len(tests) == len(keys) else 'some'} in tests, examples or docs only" if tests else ""))
     for m in keys:
+        if m in tests:
+            continue
         say(f"    {m['repo']} ({m['visibility'].lower()}): {m['rule']} in {m['file']}, line {m['line']}" + ("" if m["latest"] else f", commit {m['commit']}, {still(m)}"))
-    say(f"  {n(s['cves_active'], 'known vulnerability')}{here and f' in {here}'}" + (f": {levels}" if levels else ""))
+    say(f"  {n(s['cves_active'], 'known vulnerability')}{here and f' in {here}'}" + (f": {levels}" if levels else "") + (f". Attackers are using {s['exploited']} of them" if s.get("exploited") else ""))
     for g in bad:
         update = number_of(g[0]["update"])
-        say(f"    {g[0]['repo']}: {g[0]['package']} {g[0]['version']}, score {score(g)}, fixed in {fix(g)}" + (f", in pull request {update}" if update else ""))
+        say(f"    {g[0]['repo']}: {g[0]['package']} {g[0]['version']}, score {score(g)}, {'fixed in ' if any(h['fixed_in'] for h in g) else ''}{fix(g)}" + (f", in pull request {update}" if update else "") + (f" [{ATTACKED}]" if any(h.get("exploited") for h in g) else "") + (" [development only]" if all(h["development"] for h in g) else ""))
+    if blind := [r for r in d["repos"] if r["active"] and (r.get("unlocked") or r.get("loose"))]:
+        say(f"  {n(len(blind), 'repo')} with packages that could not be checked, because no exact versions are written down")
     say(f"  {n(s['ready'], 'update')} ready to merge")
     for p in opened:
         if p["state"] == "Ready to merge" or p["fixes"] or p["security"]:
-            say(f"    {p['repo']} #{p['number']}: {p['title']}" + (" [security]" if p["security"] else "") + (f", fixes {n(p['fixes'], 'vulnerability')}" if p["fixes"] else "") + ("" if p["state"] == "Ready to merge" else f" ({p['state'].lower()})"))
-    say(f"  {n(s['code'], 'place')} with risky code")
+            say(f"    {p['repo']} #{p['number']}: {p['title']}" + (" [security]" if p["security"] else "") + (f", fixes {n(p['fixes'], 'vulnerability')}" if p["fixes"] else "") + ((" (no checks ran)" if p["checks"] and not p["checks"]["passed"] else "") if p["state"] == "Ready to merge" else f" ({p['state'].lower()})"))
+    danger = mix([0, *(s.get(f"code_{l}", 0) for l in ("high", "medium", "low")), 0])
+    say(f"  {n(s['code'], 'place')} with risky code" + (f": {danger}" if danger else ""))
     if lost:
         say(f"  {n(len(lost), 'repo')} no longer in your GitHub list: {', '.join(c['repo'] for c in lost)}")
     say("", f"  Read {n(s['files'], 'file')}, {n(s['commits'], 'commit')} and {n(s['packages'], 'package')}." + ("" if "/" in s.get("target", "") else f" {s['active']} of {s['repos']} repos are active: a person committed in the last {s['active_days']} days."))
@@ -108,37 +115,45 @@ def render(d):
         say(f"  {c['change'].upper():<5}{c['what']:<14}{c['repo']}" + (f": {c['text']}" if c["what"] != "repo" else ""))
 
     for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
-                              ("Risky code", "Code", "Found by Semgrep and zizmor in the latest version of each repo. The descriptions are theirs."),
-                              ("Unlikely keys", "Unlikely key", "These match a key pattern, but the text isn't random enough or the token has expired.")):
+                              ("Risky code", "Code", "Found by Semgrep and zizmor in the latest version of each repo, most serious first. The descriptions and levels are theirs. These are places to look at, not proof of a hole." + (f" {n(s['code_not_read'], 'code file')} left out: tests, copied-in libraries, minified and very large files." if s.get("code_not_read") else "")),
+                              ("Unlikely keys", "Unlikely key", "These match a key pattern, but the text looks like a placeholder or isn't random enough, or the token has expired.")):
         section(title, note)
         found = {}
         for m in d["matches"]:
             if m["kind"] == kind:
                 found.setdefault(m["rule"], []).append(m)
         for rule, ms in found.items():
-            say(*[""] * (rule != next(iter(found))), f"  {rule}  [{ms[0]['tool']}]  {n(sum(m['places'] for m in ms), 'place')}")
+            level = f", {ms[0]['level'].lower()}" if ms[0].get("level") else ""
+            say(*[""] * (rule != next(iter(found))), f"  {rule}  [{ms[0]['tool']}{level}]  {n(sum(m['places'] for m in ms), 'place')}")
             wrap(ms[0]["says"], "  ")
             if ms[0]["more"]:
                 say(f"  {ms[0]['more']}")
             for m in ms:
-                say(f"    {m['repo']} ({m['visibility'].lower()})" + (f", expired {m['expires']}" if m["expires"] and kind == "Unlikely key" else ""))
+                say(f"    {m['repo']} ({m['visibility'].lower()})" + (f", expired {m['expires']}" if m["expires"] and kind == "Unlikely key" else "") + ("  [tests, examples or docs]" if m.get("test") else ""))
                 for p in places[m["id"]]:
-                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else f"  commit {p.get('commit', '')}, {still(p)}"), f"        {p['code']}")
+                    say(f"      {p['file']}:{p['line']}  {p['date']}" + ("" if p["latest"] else f"  commit {p.get('commit', '')}, {still(p)}"), *([f"        {p['code']}"] if p["code"].strip() else []))
         if not found:
             say("  None found.")
 
-    section("Vulnerabilities" + (here and f" in {here}"), "One entry per package, worst first. Found by OSV-Scanner. Every CVE is listed in results/cves.json.")
+    section("Vulnerabilities" + (here and f" in {here}"), "One entry per package: malicious ones and those that attackers use first, then what you ship before what you only use in development, then by score. Found by OSV-Scanner. Attacks are from CISA's list. Every CVE is listed in results/cves.json.")
     for g in by_package(active):
         first, update = g[0], by_id.get(next((h["update"] for h in g if h["update"]), ""))
         count = mix([sum(h["severity"] == l for h in g) for l in LEVELS])
-        say(f"  {first['repo']}: {first['package']} {first['version']}  score {score(g)}, {count}" + ("  [development only]" if first["development"] else ""))
+        say(f"  {first['repo']}: {first['package']} {first['version']}  score {score(g)}, {count}" + ("  [development only]" if first["development"] else "") + (f"  [{ATTACKED}]" if any(h.get("exploited") for h in g) else ""))
         say(f"      {worst(g)}" + (f": {clean(first['title'])}" if len(g) == 1 and first["title"] else ""))
         fixes = fix(g)
         say(f"      Fix: {fixes}" + (f", in pull request #{update['number']}" if update else "" if fixes == "no fix yet" else ", no pull request yet"))
         if len(first["way"]) > 1:
             say(f"      Comes with: {' > '.join(first['way'][:-1])}")
     if not active:
-        say("  None found.")
+        say("  None found." if not blind else "  None found in the packages that could be checked.")
+    if blind:
+        section("Packages that could not be checked", "These have no lock file, or no exact version, so the repo doesn't say which versions are in use. Commit a lock file to have them checked.")
+        for r in blind:
+            for f in r.get("unlocked", []):
+                say(f"  {r['repo']}: {f}")
+            if r.get("loose"):
+                say(f"  {r['repo']}: " + ", ".join(r["loose"][:12]) + (f" and {len(r['loose']) - 12} more" if len(r["loose"]) > 12 else "") + " in a requirements file")
     if len(d["history"]) > 1:
         section("Vulnerabilities over time", (f"{here.capitalize()} over the last year, on days" if here else "Over the last year, on days") + " their packages changed, judged by what is known today.")
         out.extend(table(["Day", "Total", *LEVELS], [[h["day"], f"{h['total']:,}", *(f"{h[l.lower()]:,}" for l in LEVELS)] for h in d["history"]]))
@@ -147,7 +162,7 @@ def render(d):
         section("Vulnerabilities in parked repos", f"No person has committed to these in the last {s['active_days']} days.")
         out.extend(table(["Repo", "Total", *LEVELS], [[r["repo"], f"{r['cves']:,}", *(f"{r['cves_' + l.lower()]:,}" for l in LEVELS)] for r in sorted(parked, key=lambda r: -r["cves"])]))
 
-    section("Updates from Renovate")
+    section("Updates from Renovate and Dependabot")
     for state in STATES:
         mine = [p for p in opened if p["state"] == state]
         if mine:
@@ -163,7 +178,7 @@ def render(d):
             elif p["checks"] and p["checks"]["waits_for"]:
                 say(f"      Waits for: {p['checks']['waits_for']}")
     if not opened:
-        say("  No open updates.")
+        say("  No open updates." if any(r["renovate"] != "Not read" for r in d["repos"]) else "  Not read when you scan a folder. Scan owner/repo to see them.")
     setups = [p for p in d["pulls"] if p["status"] == "Setup"]
     if setups:
         say("", "  Setup pull request not merged")
@@ -190,6 +205,9 @@ def render(d):
     out.pop()
     section("Languages", f"Semgrep used {n(s['semgrep_rules'], 'security rule')}. A language with 0 rules isn't checked for risky code.")
     out.extend(table(["Language", "Files", "Repos", "Rules"], [[t["type"], f"{t['files']:,}", str(t["repos"]), str(t["rules"])] for t in d["types"]]))
+    if s.get("accepted"):
+        section("Accepted in your settings", "Left out of this report, for the reason that you gave.")
+        out.extend(table(["Id", "Repo", "File", "Until", "Left out", "Reason"], [[a["id"], a["repo"] or "any", a["file"] or "any", a["until"] or "-", str(a["found"]), a["reason"]] for a in s["accepted"]]))
     if s["warnings"]:
         section("Could not be checked in full")
         say(*(f"  - {w}" for w in s["warnings"]))
