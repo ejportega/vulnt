@@ -430,3 +430,12 @@ def test_local_folder(repo, monkeypatch):
     subprocess.run(["git", "-C", folder, "remote", "add", "origin", "git@github.com:acme/web.git"], check=True)
     assert github.local(target)[1]["demo"]["url"] == "https://github.com/acme/web"
     assert scan.folder_for("/v", "/a/demo") != scan.folder_for("/v", "/b/demo")
+
+def test_a_repo_that_failed_once_is_downloaded_next_time(repo, tmp_path):
+    folder, _, commit = repo
+    commit(a__py="one\n")
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    github.git(str(copy), "init", "-q")  # what a scan leaves when it could not download the repo
+    assert github.update(str(copy), str(folder)) == "" and (copy / "a.py").read_text() == "one\n"
+    assert "nowhere" in github.sync({"b": {"url": str(tmp_path / "nowhere")}}, str(tmp_path / "home"), tries=1)["b"]

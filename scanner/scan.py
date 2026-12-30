@@ -88,10 +88,10 @@ def scan(root, choices, say, target=""):
     if len(unread) == len(repos):
         sys.exit("No repo could be read, so the last results were kept:\n" + "\n".join(f"  {r}: {why}" for r, why in list(unread.items())[:20]))
     for r, why in unread.items():
-        failed(r, f"could not be downloaded ({why})" + (", so its last copy was scanned" if os.path.isdir(folder(r)) else ""))
         os.makedirs(folder(r), exist_ok=True)
         if not os.path.isdir(f"{folder(r)}/.git"):
             github.git(folder(r), "init", "-q")
+        failed(r, f"could not be downloaded ({why})" + (", so its last copy was scanned" if github.git(folder(r), "rev-list", "-1", "--all").strip() else ", and there is no earlier copy, so nothing in it was scanned"))
     if here:
         if github.git(target, "status", "--porcelain").strip():
             warnings.append("Changes that aren't committed yet were not scanned")
@@ -166,8 +166,9 @@ def scan(root, choices, say, target=""):
         flagged, zizmor_says = zizmor.result()
         spots, scanned = semgrep.result()
         says |= zizmor_says | code.rule_texts(rules)
-        for (r, rule), (tool, at) in code.merge(spots, flagged).items():
-            add(r, "Code", tool, rule, code.places(home, r, at), random=None, expires="")
+        risky = [(r, rule, tool, at) for (r, rule), (tool, at) in code.merge(spots, flagged).items()]
+        for (r, rule, tool, _), found in zip(risky, pool.map(lambda x: code.places(home, x[0], x[3]), risky)):
+            add(r, "Code", tool, rule, found, random=None, expires="")
         listed, broken, no_list = osv.result()
     read = cves.by_file(listed, trial, exploited)
     shutil.rmtree(trial)

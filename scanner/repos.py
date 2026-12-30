@@ -92,7 +92,7 @@ def run(*args):
 
 def update(folder, url):
     """A full copy whose files match GitHub's default branch. Returns '' or the reason it failed."""
-    if not os.path.isdir(f"{folder}/.git"):
+    if not os.path.isdir(f"{folder}/.git") or not run("-C", folder, "remote").stdout.strip():  # none, or the empty stand-in from a scan that couldn't download it
         shutil.rmtree(folder, ignore_errors=True)
         # links are written as plain files, so a repo can't point the scan at files outside its own folder
         p = run("clone", "-q", "-c", "core.symlinks=false", url, folder)
@@ -119,7 +119,7 @@ def sync(repos, home, tries=3):
     for n in range(tries):
         time.sleep(3 * n)
         with ThreadPoolExecutor(8) as pool:
-            why = {r: e.splitlines()[-1] for r, e in zip(left, pool.map(lambda r: update(f"{home}/{r}", repos[r].get("from") or repos[r]["url"]), left)) if e}
+            why = {r: next((l for l in e.splitlines() if l.startswith("fatal: ")), e.splitlines()[-1]).removeprefix("fatal: ") for r, e in zip(left, pool.map(lambda r: update(f"{home}/{r}", repos[r].get("from") or repos[r]["url"]), left)) if e}
         left = list(why)
         if not left:
             break
