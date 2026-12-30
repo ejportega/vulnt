@@ -4,6 +4,8 @@
 /reports/
 /orgs/
 /repos/
+/local/
+/vulnt.local.toml
 /.results-*/
 /.venv/
 __pycache__/

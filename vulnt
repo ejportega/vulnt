@@ -1,7 +1,10 @@
 #!/bin/bash
 # Scans all your GitHub repos and prints every report. Usage: ./vulnt        ./vulnt report  (print the last one again)
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
+export VULNT_FROM="$PWD"    # a folder to scan is written from where you are
+me=${BASH_SOURCE[0]}
+while [ -L "$me" ]; do to=$(readlink "$me"); case $to in /*) me=$to ;; *) me=$(dirname "$me")/$to ;; esac; done    # works through a link in your PATH too
+cd "$(dirname "$me")"
 
 works='import ssl, sys; sys.exit(sys.version_info < (3, 11))'    # without ssl, nothing can be downloaded
 if ! .venv/bin/python -c "$works" 2>/dev/null; then

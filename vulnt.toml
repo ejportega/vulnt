@@ -1,4 +1,5 @@
-# Choices the scan makes. What to look for comes from Gitleaks, Semgrep, zizmor and OSV.dev.
+# Choices the scan makes. What to look for comes from Gitleaks, Semgrep, zizmor, OSV.dev and CISA.
+# To keep your own choices out of Git, put them in vulnt.local.toml. What you set there replaces the same setting here.
 
 [repos]
 skip = []            # names of repos to leave out
@@ -6,14 +7,18 @@ active_days = 365    # a repo is active when a person committed to it within thi
 
 [keys]
 # A match is listed as an unlikely key when its token has expired, or when one of these broad rules matched
-# text that isn't random enough to be a real key (bits per character, as Gitleaks measures it).
+# a placeholder, or text that isn't random enough (bits per character, as Gitleaks measures it).
 broad_rules = ["generic-api-key", "private-key"]
-random_enough = 5.0
+random_enough = 3.5
+random_enough_hex = 3.0    # for text of only 0-9 and a-f, which never goes above 4
+placeholder = 'example|placeholder|change[-_ ]?me|replace[-_ ]?me|dummy|your[-_ ]|x{5,}|\*{4,}|0{8,}|1234567|abcdefg|<[^>]+>|\$\{|\{\{'
 
 [code]
-confidence = ["MEDIUM", "HIGH"]    # which Semgrep and zizmor findings to use, by the tools' own confidence
+confidence = ["MEDIUM", "HIGH"]    # which Semgrep and zizmor findings to use, by the tools' own confidence. Adding "LOW" finds more, and much more that is harmless
 audit_rules = false                # true adds Semgrep's "have a look here" rules, which find many harmless lines
 skip_files = ["gradlew", "*/gradlew", "mvnw", "*/mvnw", "*/Pods/*"]    # stock build scripts and copied-in libraries
+# Not checked for risky code, in the way .gitignore writes it. A repo's own .semgrepignore doesn't count.
+skip_folders = ["node_modules/", "vendor/", "Pods/", ".venv/", ".yarn/", "test/", "tests/", "__tests__/", "testdata/", "*_test.go", "*.test.*", "*.spec.*", "*.min.js"]
 
 [[code.skip_lines]]                # calls to your own computer are not insecure requests
 rule = "react-insecure-request"
@@ -21,3 +26,11 @@ line = '//(localhost|127\.0\.0\.1)'
 
 [summary]
 cve_score = 9.0      # vulnerabilities with this score or higher are listed one by one in the summary, for active repos
+
+# Findings that you looked at and accept. They are left out, and the end of the report says so.
+# [[accept]]
+# id = "CVE-2026-0001"          # a CVE or another id, or the name of a rule
+# reason = "We never parse untrusted input with it"
+# repo = "my-app"               # leave out for all repos. * matches anything
+# file = "tools/*"              # leave out for all files
+# until = 2027-06-30            # leave out for always

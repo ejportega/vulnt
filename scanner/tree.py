@@ -1,5 +1,8 @@
 """Which package brings in which, from a lock file: why a repo has a package, and whether it is only used while developing."""
-import collections, json, os, re, tomllib
+import collections, glob, json, os, re, tomllib
+import yaml
+
+LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 def bun(path):
     d = json.loads(re.sub(r",(\s*[}\]])", r"\1", open(path).read()))
@@ -24,7 +27,8 @@ def npm(path):
                 return None
             parent = parent.rpartition("node_modules/")[0].rstrip("/")
     nodes = {k: (p.get("name") or k.split("node_modules/")[-1], p.get("version", ""), [find(k, n) for part in ("dependencies", "optionalDependencies", "peerDependencies") for n in p.get(part, {})]) for k, p in keys.items() if k}
-    asked = lambda part: {find("", n) for n in keys.get("", {}).get(part, {})} - {None}
+    own = [k for k in keys if "node_modules/" not in k]  # the repo itself and its workspaces
+    asked = lambda part: {find(k, n) for k in own for n in keys[k].get(part, {})} - {None}
     return asked("dependencies") | asked("optionalDependencies"), asked("devDependencies"), nodes
 
 def uv(path):
@@ -38,14 +42,67 @@ def uv(path):
             nodes[p["name"]] = (p["name"], p.get("version", ""), needs)
     return used, dev, nodes
 
-READERS = {"bun.lock": bun, "package-lock.json": npm, "npm-shrinkwrap.json": npm, "uv.lock": uv}
+def pnpm(path):
+    d = yaml.load(open(path), Loader=LOADER)
+    peerless = lambda k: re.sub(r"\(.*", "", k)
+    def split(k):
+        name, _, version = peerless(k).lstrip("/").rpartition("@")
+        return (name, version) if name else tuple(k.lstrip("/").rsplit("/", 1))  # before version 6, it was /name/1.0.0
+    kept = d.get("snapshots") or d.get("packages") or {}
+    where = {}
+    for k in kept:
+        where.setdefault(split(k), k)
+    def find(name, version):
+        version = peerless(str(version["version"] if isinstance(version, dict) else version))
+        return where.get((name, version)) or where.get(split(version))  # an alias names the real package
+    nodes = {k: (*split(k), [find(n, v) for part in ("dependencies", "optionalDependencies") for n, v in (p.get(part) or {}).items()]) for k, p in kept.items()}
+    homes = (d.get("importers") or {".": d}).values()
+    asked = lambda *parts: {find(n, v) for h in homes for part in parts for n, v in (h.get(part) or {}).items()} - {None}
+    return asked("dependencies", "optionalDependencies"), asked("devDependencies"), nodes
+
+def yarn(path):
+    """yarn.lock, old and new. Which packages the repo asks for is in the package.json beside it."""
+    text, nodes, ranges = open(path).read(), {}, {}
+    if "__metadata:" in text:
+        entries = {k: (v.get("version"), v.get("dependencies") or {}) for k, v in yaml.load(text, Loader=LOADER).items() if k != "__metadata" and "@workspace:" not in k}
+    else:
+        entries = {}
+        for block in re.split(r"\n(?=[^\s#])", text):
+            head, _, rest = block.partition(":\n")
+            if m := re.search(r'^  version "?([^"\n]+)', rest, re.M):
+                needs = re.findall(r'^    "?((?:@[^/\s"]+/)?[^\s"]+)"? "?([^"\n]+)"?$', "\n".join(re.findall(r"^  (?:optionalD|d)ependencies:\n((?:    .*\n?)+)", rest, re.M)), re.M)
+                entries[head.replace('"', "")] = m[1], dict(needs)
+    for k, (version, _) in entries.items():
+        for one in k.split(", "):
+            ranges[one.replace("@npm:", "@")] = k
+    find = lambda n, v: ranges.get(f"{n}@{str(v).removeprefix('npm:')}")
+    for k, (version, needs) in entries.items():
+        nodes[k] = re.match(r"(@?[^@]+)@", k)[1], str(version), [find(n, v) for n, v in needs.items()]
+    folder = os.path.dirname(path)
+    asks = [json.load(open(f"{folder}/package.json"))]
+    spaces = asks[0].get("workspaces") or []
+    for s in spaces.get("packages", []) if isinstance(spaces, dict) else spaces:
+        asks += [json.load(open(f)) for f in glob.glob(f"{glob.escape(folder)}/{s}/package.json") if ".." not in s]
+    asked = lambda *parts: {find(n, v) for a in asks for part in parts for n, v in (a.get(part) or {}).items()} - {None}
+    return asked("dependencies", "optionalDependencies"), asked("devDependencies"), nodes
+
+def cargo(path):
+    packages = tomllib.load(open(path, "rb")).get("package", [])
+    by_name = collections.defaultdict(list)
+    for p in packages:
+        by_name[p["name"]].append(f"{p['name']} {p['version']}")
+    find = lambda d: d if " " in d and " (" not in d else next(iter(by_name.get(d.split(" ")[0], [])), None)
+    nodes = {f"{p['name']} {p['version']}": (p["name"], p["version"], [find(d) for d in p.get("dependencies", [])]) for p in packages}
+    return {n for p in packages if "source" not in p for n in nodes[f"{p['name']} {p['version']}"][2]}, set(), nodes  # without a source, it is the repo's own
+
+READERS = {"pnpm-lock.yaml": pnpm, "yarn.lock": yarn, "Cargo.lock": cargo, "bun.lock": bun, "package-lock.json": npm, "npm-shrinkwrap.json": npm, "uv.lock": uv}
 
 def ways_in(path):
     """{(name, version): ([names from the package the repo asks for down to this one], only for development)}, by the shortest way."""
     read = READERS.get(os.path.basename(path))
     try:
         used, dev, nodes = read(path) if read else (set(), set(), {})
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, yaml.YAMLError):
         return {}
     found, seen = {}, set()
     for first, only_dev in ((sorted(used), False), (sorted(dev - used), True)):  # what the repo ships with goes first
