@@ -205,9 +205,9 @@ def test_report():
 
 def test_command_line():
     for args, wanted in (([], (False, "")), (["report"], (True, "")), (["--org", "acme"], (False, "acme")), (["report", "--org=acme"], (True, "acme")), (["acme/web.js"], (False, "acme/web.js")),
-                         (["report", "acme/.github"], (True, "acme/.github")), (["https://github.com/acme/web/"], (False, "acme/web")), (["git@github.com:acme/web.git"], (False, "acme/web"))):
+                         (["report", "acme/.github"], (True, "acme/.github")), (["--org", "acme/web"], (False, "acme/web")), (["report", "--org", "acme/web"], (True, "acme/web")), (["https://github.com/acme/web/"], (False, "acme/web")), (["git@github.com:acme/web.git"], (False, "acme/web"))):
         assert command.read(args) == wanted
-    for wrong in (["--org"], ["--org", ""], ["--org", "../x"], ["--org", "a/b"], ["nonsense"], ["--help"], ["a/.."], ["../a"], ["a/b/c"], ["a/b", "c/d"], ["a/b", "--org", "c"]):
+    for wrong in (["--org"], ["--org", ""], ["--org", "../x"], ["--org", "a/b/c"], ["nonsense"], ["--help"], ["a/.."], ["../a"], ["a/b/c"], ["a/b", "c/d"], ["a/b", "--org", "c"]):
         with pytest.raises(SystemExit):
             command.read(wrong)
 

@@ -22,6 +22,8 @@ def read(args):
     words = a.words[again:]
     if len(words) > 1 or (words and a.org is not None):
         p.error("")
+    if a.org and "/" in a.org:  # --org owner/repo means that one repo
+        words, a.org = [a.org], None
     if a.org is not None:
         if not re.fullmatch(NAME, a.org):
             sys.exit(f"{a.org!r} isn't the name of a GitHub organization. Use the name from its address, github.com/<name>.")
