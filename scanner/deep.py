@@ -80,7 +80,12 @@ def matches(folder, files, kept):
         block = texts[file][line - 1:end]
         block[-1] = block[-1][:stop - 1]
         block[0] = block[0][start - 1:]
-        if secret := "\n".join(block).strip():
+        secret = "\n".join(block).strip()
+        # in curl -u user:password it takes the next word on the line when there is no password. Then the user name can be the key, also beside an x
+        user = re.fullmatch(r""".*\s-u\s+["']?([^\s"':]+)(:|:["']?\s+["']?|\s+["']?https?:)""", texts[file][line - 1][:start - 1])
+        if what.endswith("Dangerous condition") and user and (len(secret) == 1 or user[2] != ":"):
+            secret = user[1]
+        if secret:
             commit, date = blame(folder, file).get(line, ("", ""))
             hits.append({"RuleID": re.sub(r"[^a-z0-9]+", "-", re.sub(r"^.*? in code: ", "", what).lower()).strip("-"), "Secret": secret, "File": file, "StartLine": line, "EndLine": end,
                          "Commit": commit, "Date": date, "Entropy": random_bits(secret), "Sure": sure, "Says": what})

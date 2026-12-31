@@ -56,7 +56,8 @@ def still_in(folder, token, files):
     return found
 
 # All branches and tags, and also what someone typed while solving a merge conflict, which a plain log leaves out.
-HISTORY = "--full-history --all --remerge-diff"
+# Gitleaks takes the prefix of such a file for a part of its path. No path in Git can start with .git/, so that shows which ones to correct.
+HISTORY = "--full-history --all --remerge-diff --dst-prefix=.git/"
 
 def gitleaks(folder, config):
     """Every match. A repo can't hide its own keys: its ignore file and its gitleaks:allow comments don't count."""
@@ -66,8 +67,7 @@ def gitleaks(folder, config):
                         "--report-format", "json", "--report-path", out, f"{os.path.abspath(folder)}/.git"], check=True, capture_output=True, timeout=1800, cwd=tmp, env=PLAIN)
         found = json.load(open(out)) or []
     for x in found:
-        if x["File"].startswith("b/") and not git(folder, "ls-tree", x["Commit"], "--", x["File"]):  # after a conflict, it takes Git's "b/" for a part of the path
-            x["File"] = x["File"].removeprefix("b/")
+        x["File"] = x["File"].removeprefix(".git/")
     return found
 
 def rule_texts(config):
@@ -88,9 +88,14 @@ def counts_up(secret):
     found = [int(secret[i:i + 2], 16) for i in range(0, len(secret) - 1, 2)] if re.fullmatch(r"[0-9a-fA-F]+", secret) else []
     return len(found) > 7 and sum(b - a == 1 for a, b in zip(found, found[1:])) > len(found) * 0.6
 
-def placeholder(secret, choices):
-    """Whether a match holds the text of a placeholder, such as YOUR_API_KEY_HERE."""
-    return bool(re.search(choices.get("placeholder") or r"(?!)", secret, re.I))
+def key_part(secret):
+    """What would be the key in a match. In user:password that is the password, but some services take a key as the user name, with any word or nothing after it."""
+    user, _, password = secret.rpartition(":")
+    return user if len(password) < 2 or re.search(r"(?i)(?=[a-z]*\d+[a-z])[a-z\d]{12,}", user) else password
+
+def placeholder(secret, choices, sure=False):
+    """Whether a match holds the text of a placeholder, such as YOUR_API_KEY_HERE. When DeepSecrets is sure, numbers don't count: Summer1234567 can be a real password."""
+    return any(not (sure and re.search(r"\d", m[0])) for m in re.finditer(choices.get("placeholder") or r"(?!)", secret, re.I))
 
 def made_up(secret, choices):
     """Whether a match reads like a name or a placeholder, such as your-api-key-here or ed25519.PrivateKey, and not like a random key."""
@@ -167,8 +172,7 @@ def key_matches(folder, config, choices, more=()):
                 if p["file"] in files:
                     p["branches"] = branches.get(p["file"], [])
         sure = max((x["Sure"] for x in hits if "Sure" in x), default=0) >= choices.get("sure_enough", 5)
-        value = secret.strip("\"':").rpartition(":")[2]  # in user:password, only the password says whether it is a real one
-        weak = not sure and (deep or placeholder(value, choices) or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(harmless(secret, x["File"], lines_of(folder, x)) for x in hits))) or bool(ends and ends < today)
+        weak = placeholder(key_part(secret), choices, sure) or not sure and (deep or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(harmless(secret, x["File"], lines_of(folder, x)) for x in hits))) or bool(ends and ends < today)
         for p in places:
             p["code"] = shown(p["code"], not weak, secret)
         row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "tool": "DeepSecrets" if deep else "Gitleaks", "says": best.get("Says", ""), "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}

@@ -229,18 +229,22 @@ def rule_texts(rules):
     """What each Semgrep rule looks for and how serious it is, in its makers' words."""
     return {r["id"]: {"says": " ".join(r.get("message", "").split()), "more": next((u for u in (r.get("metadata") or {}).get("references") or [] if str(u).startswith("https://")), ""), "level": LEVELS.get(str(r.get("severity")).upper(), "Low")} for r in rules}
 
-def merge(semgrep, zizmor):
-    """{(repo, rules): (tools, places)}. Rules with the same name are one finding. When both tools flag exactly the same lines, that is one finding with both names."""
-    found = {}  # {(repo, short name): ([tools], [rules], places)}
-    def add(key, tool, rule, at):
-        tools, rules, there = found.get(key, ([], [], set()))
-        found[key] = (tools + [tool] * (tool not in tools), rules + [rule], there | at)
+def merge(semgrep, zizmor, says):
+    """{(repo, rules): (tools, places)}. Rules with the same name are one finding for each level, and a line that several of them flag gets the highest.
+    When both tools flag exactly the same lines, that is one finding with both names."""
+    flagged, found = defaultdict(list), {}  # {(repo, short name): [(tool, rule, places)]}
     for (r, rule), at in semgrep.items():
-        add((r, short(rule)), "Semgrep", rule, at)
-    for (r, rule), at in zizmor.items():
-        same = next((k for k, (tools, _, there) in found.items() if k[0] == r and tools == ["Semgrep"] and there == at), (r, rule))
-        add((r, rule) if (r, rule) in found else same, "zizmor", rule, at)
-    return {(r, " / ".join(rules)): (", ".join(tools), at) for (r, _), (tools, rules, at) in found.items()}
+        flagged[r, short(rule)].append(("Semgrep", rule, at))
+    for (r, rule), at in sorted(zizmor.items(), key=lambda x: x[0] not in flagged):
+        same = next((k for k, hits in flagged.items() if k[0] == r and {tool for tool, *_ in hits} == {"Semgrep"} and set().union(*(there for *_, there in hits)) == at), (r, rule))
+        flagged[(r, rule) if (r, rule) in flagged else same].append(("zizmor", rule, at))
+    for (r, _), hits in flagged.items():
+        level = {p: max((says.get(rule, {}).get("level", "Low") for _, rule, at in hits if p in at), key=ORDER.index) for p in set().union(*(at for *_, at in hits))}
+        for l in set(level.values()):
+            places = {p for p in level if level[p] == l}
+            some = [(tool, rule) for tool, rule, at in hits if at & places]
+            found[(r, " / ".join(rule for _, rule in some))] = (", ".join(dict.fromkeys(tool for tool, _ in some)), places)
+    return found
 
 def not_read(files, scanned, rules):
     """How many code files Semgrep left out, because they are tests, copied-in libraries, minified or very large."""

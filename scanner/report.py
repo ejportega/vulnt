@@ -121,10 +121,10 @@ def render(d):
         found = {}
         for m in d["matches"]:
             if m["kind"] == kind:
-                found.setdefault(m["rule"], []).append(m)
-        for rule, ms in found.items():
+                found.setdefault((m["rule"], m.get("level")), []).append(m)
+        for (rule, _), ms in found.items():
             level = f", {ms[0]['level'].lower()}" if ms[0].get("level") else ""
-            say(*[""] * (rule != next(iter(found))), f"  {rule}  [{ms[0]['tool']}{level}]  {n(sum(m['places'] for m in ms), 'place')}")
+            say(*[""] * (ms is not next(iter(found.values()))), f"  {rule}  [{ms[0]['tool']}{level}]  {n(sum(m['places'] for m in ms), 'place')}")
             wrap(ms[0]["says"], "  ")
             if ms[0]["more"]:
                 say(f"  {ms[0]['more']}")

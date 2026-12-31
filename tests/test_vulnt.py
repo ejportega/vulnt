@@ -110,14 +110,21 @@ def test_renovate_dashboard_and_setup():
 
 def test_same_lines_from_two_tools_are_one_finding():
     at = {("ci.yml", 3)}
-    assert code.merge({("demo", "a"): at}, {("demo", "b"): at}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}
-    assert len(code.merge({("demo", "a"): at}, {("demo", "b"): {("ci.yml", 4)}})) == 2
+    assert code.merge({("demo", "a"): at}, {("demo", "b"): at}, {}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}
+    assert len(code.merge({("demo", "a"): at}, {("demo", "b"): {("ci.yml", 4)}}, {})) == 2
 
-def test_rules_with_the_same_name_are_one_finding():
-    one, two, three = {("ci.yml", 3)}, {("ci.yml", 9)}, {("ci.yml", 3), ("b.yml", 5)}
-    semgrep = {("demo", "x.other"): three, ("demo", "x.same"): one, ("demo", "y.same"): two, ("web", "x.same"): one}
-    assert code.merge(semgrep, {("demo", "same"): three, ("web", "more"): three, ("web", "most"): three}) == {
-        ("demo", "x.other"): ("Semgrep", three), ("demo", "x.same / y.same / same"): ("Semgrep, zizmor", one | two | three), ("web", "x.same"): ("Semgrep", one), ("web", "more"): ("zizmor", three), ("web", "most"): ("zizmor", three)}
+def test_a_line_that_rules_with_the_same_name_flag_is_listed_once_at_the_highest_level():
+    says = {rule: {"level": level} for rule, level in (("java.xss", "High"), ("js.xss", "Medium"), ("py.xss", "Medium"), ("xss", "Medium"), ("go.xss", "Low"))}
+    a, b, c, d = (("a.java", 1), ("b.js", 2), ("c.py", 3), ("d.go", 4))
+    assert code.merge({("demo", "js.xss"): {a, b}, ("demo", "java.xss"): {a}, ("demo", "py.xss"): {c}, ("demo", "go.xss"): {d}, ("web", "js.xss"): {b}}, {}, says) == {
+        ("demo", "js.xss / java.xss"): ("Semgrep", {a}), ("demo", "js.xss / py.xss"): ("Semgrep", {b, c}), ("demo", "go.xss"): ("Semgrep", {d}), ("web", "js.xss"): ("Semgrep", {b})}
+    assert code.merge({("demo", "java.xss"): {a}}, {("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b})}
+    # a rule with the same name goes before one that only flags the same lines, and those must be all lines of that name
+    assert code.merge({("demo", "java.xss"): {a}}, {("demo", "other"): {a}, ("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b}), ("demo", "other"): ("zizmor", {a})}
+    assert code.merge({("demo", "js.xss"): {b}, ("demo", "py.xss"): {c}}, {("demo", "other"): {b, c}, ("demo", "third"): {b, c}, ("web", "other"): {b, c}}, says) == {
+        ("demo", "js.xss / py.xss / other"): ("Semgrep, zizmor", {b, c}), ("demo", "third"): ("zizmor", {b, c}), ("web", "other"): ("zizmor", {b, c})}
+    assert code.merge({("web", "py.other"): {a}, ("demo", "js.xss"): {b}, ("web", "js.xss"): {b}}, {("web", "xss"): {a}, ("demo", "third"): {a}}, says) == {
+        ("web", "py.other"): ("Semgrep", {a}), ("demo", "js.xss"): ("Semgrep", {b}), ("web", "js.xss / xss"): ("Semgrep, zizmor", {a, b}), ("demo", "third"): ("zizmor", {a})}
 
 # ---------- keys ----------
 
@@ -218,16 +225,29 @@ def test_changes():
     assert compare.changes(now, results(repos=[], matches=[], cves=[])) == [{"change": "Gone", "what": "repo", "repo": "demo", "text": "demo"}]
     assert compare.changes(results(repos=[], matches=[], cves=[]), now) == [{"change": "New", "what": "repo", "repo": "demo", "text": "demo"}]
 
-def test_code_that_is_still_listed_is_not_new_or_gone():
-    def scan_of(**found):  # id: its files
-        finding = results()["matches"][0] | {"kind": "Code", "rule": "xss"}
-        return results(matches=[finding | {"id": i, "file": files[0]} for i, files in found.items()], places=[{"match_id": i, "file": f} for i, files in found.items() for f in files])
-    said = lambda a, b: [(c["change"], c["text"]) for c in compare.changes(a, b)]
-    two, one, later = scan_of(a=["a.py"], h=["h.js"]), scan_of(a=["a.py", "h.js"]), scan_of(h=["h.js", "z.js"])
-    assert said(two, one) == [] and said(one, later) == [("Gone", "xss in a.py")] and said(later, one) == [("New", "xss in a.py")]
+def test_changes_in_risky_code_go_by_rule_and_file():
+    def scan_of(*found, **more):  # each finding: a rule and its files
+        ids = [(f"{n}", rule, files) for n, (rule, *files) in enumerate(found)]
+        return results(matches=[results()["matches"][0] | {"kind": "Code", "id": i, "rule": rule, "file": files[0]} for i, rule, files in ids], places=[{"match_id": i, "file": f} for i, _, files in ids for f in files], **more)
+    said = lambda a, b: [(c["change"], c["what"], c["repo"], c["text"]) for c in compare.changes(a, b)]
+    new, gone = lambda text: [("New", "code", "demo", text)], lambda text: [("Gone", "code", "demo", text)]
+    one, two = scan_of(["md5", "a.go"]), scan_of(["md5", "a.go", "b.java", "b.java"])
+    assert said(one, two) == new("md5 in b.java") and said(two, one) == gone("md5 in b.java")
+    assert said(two, scan_of(["md5", "b.java"], ["md5", "a.go"])) == []
+    # the two tools share a finding only as long as they flag the same lines in the whole repo
+    both, apart = scan_of(["shell / template", "ci.yml"]), scan_of(["shell", "ci.yml"], ["template", "ci.yml", "other.yml"])
+    assert said(both, apart) == new("template in other.yml") and said(apart, both) == gone("template in other.yml")
+    assert said(one, both) == new("shell / template in ci.yml") + gone("md5 in a.go")
+    assert said(scan_of(["shell", "ci.yml"]), both) == new("template in ci.yml") and said(both, scan_of(["shell", "ci.yml"])) == gone("template in ci.yml")
+    assert said(one, two | {"summary": {**two["summary"], "incomplete": {"demo": ["x"]}}}) == [] and said(one, scan_of(repos=[])) == [("Gone", "repo", "demo", "demo")]
     key = lambda i, **more: results(matches=[results()["matches"][0] | {"id": i} | more], places=[{"match_id": i, "file": "a.py"}])
-    assert said(key("k1"), key("k2")) == [("New", "github-pat in a.py"), ("Gone", "github-pat in a.py")]  # one file can hold several keys
-    assert said(key("k1", rule="xss"), scan_of(k1=["a.py"])) == [("New", "xss in a.py"), ("Gone", "xss in a.py")]
+    assert [c[::3] for c in said(key("k1"), key("k2"))] == [("New", "github-pat in a.py"), ("Gone", "github-pat in a.py")]  # one file can hold several keys
+
+def test_report_lists_a_rule_by_level():
+    finding = results()["matches"][0] | {"kind": "Code", "tool": "Semgrep", "rule": "xss"}
+    data = results(matches=[finding | {"id": i, "level": level} for i, level in (("h1", "High"), ("h2", "High"), ("m", "Medium"))], places=[results()["places"][0] | {"match_id": i} for i in ("h1", "h2", "m")])
+    text = report.render(data)
+    assert text.count("\n  xss  [Semgrep, high]  2 places\n") == text.count("\n\n  xss  [Semgrep, medium]  1 place\n") == 1 and "look at, not proof of a hole.\n\n  xss" in text.replace("\nlevels are", " levels are")
 
 def test_report():
     text = report.render(results(changes=[{"change": "Gone", "what": "repo", "repo": "old", "text": "old"}]))
@@ -593,6 +613,36 @@ def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
     assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.yaml", 1), ("generic-api-key", "q.ts", 2)]  # what is also used as a key, elsewhere or in the same file, stays one
     assert {real, other, used} <= secrets
 
+@needs_gitleaks
+def test_a_placeholder_stays_one_when_deepsecrets_is_sure(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    likely, unlikely = "Key", "Unlikely key"
+    # in curl -u user:password: what DeepSecrets takes for the password, and how that and the whole should be listed
+    cases = {"me@example.com:YOUR_API_KEY_HERE": ("YOUR_API_KEY_HERE", {unlikely}), "admin:YOUR_PASSWORD": ("YOUR_PASSWORD", {unlikely}), "serviceaccount2024:<password>": ("<password>", {unlikely}), "YOUR_TOKEN_HERE:": ("https://api.example.com/v1", {unlikely}), "YOUR-TOKEN:x": ("x", {unlikely}),
+             "joe:hR7kq2ZpWm9": ("hR7kq2ZpWm9", {likely}), "me@example.com:Summer1234567": ("Summer1234567", {likely}), "a7c3e9f1b2d8:dummy": ("dummy", {likely, unlikely}), "sk_live_hR7kq2ZpWm9x:": ("https://api.example.com/v1", {likely}), "a7c3e9f1b2d85c60:x": ("x", {likely})}
+    lines = {f"{n}.sh": f'curl -u "{user}" https://api.example.com/v1' for n, user in enumerate(cases)}
+    write(folder, **{f: f"{line}\n" for f, line in lines.items()})
+    commit(x="1")
+    look, _ = sure_of(folder, monkeypatch, tmp_path, *([f, 1, (at := line.rindex(text, 0, None if "://" in text else line.index(" https"))) + 1, 1, at + len(text) + 1, 10, "Secret in code: Dangerous condition"] for (f, line), (text, _) in zip(lines.items(), cases.values())))
+    rows, _ = keys.key_matches(str(folder), str(rules), CHOICES, look())
+    assert {user: {r["kind"] for r in rows for p in r["places"] if p["file"] == f} for user, f in zip(cases, lines)} == {user: kinds for user, (_, kinds) in cases.items()}
+
+def test_which_part_of_a_match_is_the_key():
+    for secret, wanted in (("YOUR_KEY", "YOUR_KEY"), (":YOUR_KEY", "YOUR_KEY"), ("joe:YOUR_KEY", "YOUR_KEY"), ("joe:ab", "ab"), ("YOUR_KEY:", "YOUR_KEY"), ('"YOUR_KEY:"', '"YOUR_KEY'), ("YOUR_KEY:X", "YOUR_KEY"),
+                           ("a7c3e9f1b2d8:dummy", "a7c3e9f1b2d8"), ("AC3E9F1B2D85:dummy", "AC3E9F1B2D85"), ("sk_live_hR7kq2ZpWm9x:dummy", "sk_live_hR7kq2ZpWm9x"), ("a7c3e9f1b2d:dummy", "dummy"), ("serviceaccount2024:dummy", "dummy"), ("me@example.com:dummy", "dummy")):
+        assert keys.key_part(secret) == wanted
+    assert [keys.placeholder(s, CHOICES, sure) for sure in (False, True) for s in ("Summer1234567", "YOUR_KEY_1", "1234567-dummy", "hR7kq2ZpWm9")] == [True, True, True, False, False, True, True, False]
+
+def test_without_a_password_the_user_name_of_curl_is_the_key(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    what, word, url = "Secret in code: Dangerous condition", "Secret in code: Variable Naming", "https://a.b/c"
+    lines = [(f"curl -u 'key1:' {url}", url, what, "key1"), (f"curl -u key2: '{url}'", url, what, "key2"), ('curl -u "key3:"  -X POST', "-X", what, "key3"), (f"curl -u key4 {url}", "//a.b/c", what, "key4"), (f'curl -u key5 "http://a.b"', "//a.b", what, "key5"), (f"curl -u  key6:x {url}", "x", what, "key6"),
+             ("curl -u joe:ab c", "ab", what, "ab"), ("curl -u 'joe:ab' c", "ab", what, "ab"), ("curl -u joe:'ab' c", "ab", what, "ab"), ('curl -u "$USER":"y" c', "y", what, "y"), (f"  -u key7: {url}", url, what, "key7"), ("curl -x -u -d ab", "ab", what, "ab"),
+             (f"curl -u joe: {url}", url, word, url)]  # its other rules are left as they are
+    commit(a__sh="".join(f"{line}\n" for line, *_ in lines))
+    look, _ = sure_of(folder, monkeypatch, tmp_path, *(["a.sh", n, (at := line.rindex(text)) + 1, n, at + len(text) + 1, 10, rule] for n, (line, text, rule, _) in enumerate(lines, 1)))
+    assert [h["Secret"] for h in look()] == [secret for *_, secret in lines]
+
 def test_a_key_on_the_edge_is_likely(repo, monkeypatch):
     folder, rules, commit = repo
     noon = datetime.datetime.combine(datetime.date.today(), datetime.time(12), datetime.timezone.utc)
@@ -606,13 +656,13 @@ def test_a_key_on_the_edge_is_likely(repo, monkeypatch):
 def test_a_file_with_a_solved_conflict_keeps_its_name(repo):
     folder, rules, commit = repo
     git = lambda *a: subprocess.run(["git", "-C", folder, "-c", "user.name=T", "-c", "user.email=t@example.com", *a], capture_output=True)
-    lock = lambda one, two: write(folder, **{"ios/Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {one}\n", "b/a.yaml": f"api_token: {two}\n"}) or commit(x=one)
+    lock = lambda one, two: write(folder, **{"ios/Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {one}\n", "b/ios/Podfile.lock": f"SPEC CHECKSUMS:\n  DemoToken: {one[::-1]}\n", "b/a.yaml": f"api_token: {two}\n"}) or commit(x=one)
     lock("a" * 40, 1); git("checkout", "-qb", "side"); lock("b" * 40, 2); git("checkout", "-q", "-"); lock("c" * 40, 3); git("merge", "side")
     write(folder, **{"b/b.yaml": f"api_token: {HASH[20:] + HASH[:20]}\n"})
-    lock(HASH, HASH[::-1])
+    lock(HASH, HASH[10:] + HASH[:10])
     (folder / "b/b.yaml").unlink(); commit(x="1")
     rows, _ = keys.key_matches(str(folder), str(rules), CHOICES)
-    assert sorted((r["kind"], p["file"], p["line"], p["latest"]) for r in rows for p in r["places"]) == [("Key", "b/a.yaml", 1, True), ("Key", "b/b.yaml", 1, False), ("Unlikely key", "ios/Podfile.lock", 2, True)]
+    assert sorted((r["kind"], p["file"], p["line"], p["latest"]) for r in rows for p in r["places"]) == [("Key", "b/a.yaml", 1, True), ("Key", "b/b.yaml", 1, False), ("Unlikely key", "b/ios/Podfile.lock", 2, True), ("Unlikely key", "ios/Podfile.lock", 2, True)]
 
 def test_deepsecrets_works_where_unix_sockets_are_not_allowed_and_says_why_it_failed(monkeypatch, tmp_path):
     (tmp_path / "bin").mkdir()
@@ -650,11 +700,11 @@ def test_a_scan_says_why_deepsecrets_failed_and_lists_a_finding_of_two_tools_onc
     def broken(*a):
         raise why
     for module, name, fake in ((deep, "install", lambda say: None), (deep, "matches", broken), (github, "fetch_rules", lambda *a: (str(tmp_path / "rules"), str(tmp_path / "rules" / "config" / "gitleaks.toml"), str(tmp_path / "none"))), (github, "fetch_exploited", lambda *a: set()),
-                               (keys, "gitleaks", lambda *a: []), (code, "semgrep", lambda *a: (semgrep, "")), (code, "zizmor", lambda *a: (zizmor, "")), (cves, "osv_scanner", lambda *a: ([], {}, []))):
+                               (keys, "gitleaks", lambda *a: [{"RuleID": "generic-api-key", "Secret": "jobs", "File": ".github/workflows/ci.yml", "StartLine": 2, "EndLine": 2, "Commit": "HEAD", "Date": "2026-01-01", "Entropy": 3.6, "Sure": 1}]), (code, "semgrep", lambda *a: (semgrep, "")), (code, "zizmor", lambda *a: (zizmor, "")), (cves, "osv_scanner", lambda *a: ([], {}, []))):
         monkeypatch.setattr(module, name, fake)
     for why, said in ((OSError(f"Traceback\n  bind(address)\nPermissionError: {fake_key(1)} not permitted\n"), f"failed (PermissionError: {keys.DOTS} not permitted)"), (ValueError("\n"), "failed (ValueError)"), (subprocess.TimeoutExpired("deepsecrets", 9), "took too long")):
         data = scan.scan(str(tmp_path / "vulnt"), tomllib.load(open(f"{ROOT}/vulnt.toml", "rb")), lambda step: None, str(folder))
         assert data["summary"]["incomplete"] == {"demo": [f"DeepSecrets {said}, so some leaked passwords may be missing"]}
         assert f"demo: DeepSecrets {said}, so" in report.render(data)
-    assert [(m["rule"], m["tool"], m["level"], m["line"], m["places"]) for m in data["matches"]] == [("secrets-inherit", "Semgrep, zizmor", "High", 5, 2), ("unpinned-uses", "zizmor", "Medium", 4, 1)]
+    assert [(m["rule"], m["tool"], m["level"], m["line"], m["places"]) for m in data["matches"]] == [("secrets-inherit", "Semgrep, zizmor", "High", 5, 1), ("secrets-inherit", "zizmor", "Medium", 6, 1), ("unpinned-uses", "zizmor", "Medium", 4, 1), ("generic-api-key", "DeepSecrets", "", 2, 1)]
     assert [report.render(data).count(f"ci.yml:{line}") for line in (4, 5, 6)] == [1, 1, 1]
