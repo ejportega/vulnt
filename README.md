@@ -21,7 +21,7 @@ cd vulnt
 ./vulnt
 ```
 
-There's nothing to configure: Vulnt finds your repos through your GitHub sign-in. The first run takes longer, because it installs Semgrep and zizmor into this folder and copies your repos.
+There's nothing to configure: Vulnt finds your repos through your GitHub sign-in. The first run takes longer, because it installs Semgrep, zizmor and DeepSecrets into this folder and copies your repos.
 
 <details>
 <summary>Without Homebrew</summary>
@@ -46,13 +46,14 @@ Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.gi
 | Looks for | Where | With |
 | --- | --- | --- |
 | Leaked keys and passwords | All files and the full Git history, including what was typed while solving merge conflicts | [Gitleaks](https://github.com/gitleaks/gitleaks) |
-| Risky code | The latest version of each repo | [Semgrep](https://github.com/semgrep/semgrep) and its [public security rules](https://github.com/semgrep/semgrep-rules) |
+| More passwords and keys, by the names of variables | The latest version of each repo | [DeepSecrets](https://github.com/ntoskernel/deepsecrets) |
+| Risky code | The latest version of each repo | [Semgrep](https://github.com/semgrep/semgrep) and its [public security rules](https://github.com/semgrep/semgrep-rules), plus [EyalSec's](https://github.com/EyalSec/semgrep-rules) for Python web apps |
 | Unsafe workflows | GitHub Actions files | [zizmor](https://docs.zizmor.sh) |
 | Known vulnerabilities | Lock files and package lists | [OSV-Scanner](https://google.github.io/osv-scanner/) and [OSV.dev](https://osv.dev) |
 | Which of those attackers use | The vulnerabilities found | [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) |
 | Updates and their fixes | Open pull requests | Renovate and Dependabot, in repos where they're on |
 
-Vulnt has no rules of its own. Each scan downloads the newest Gitleaks and Semgrep rules and vulnerability lists. The levels of risky code (high, medium, low) are the scanners' own.
+Vulnt has no rules of its own. Each scan downloads the newest Gitleaks, Semgrep and EyalSec rules and vulnerability lists. DeepSecrets brings its own rules, which change when Vulnt updates it. The levels of risky code (high, medium, low) are the scanners' own.
 
 The report also shows your vulnerabilities over the last year, and which active repos lack Renovate, a lock file, checks on pull requests or pinned actions.
 
@@ -80,7 +81,7 @@ One repo can be anyone's, as long as your GitHub sign-in can read it. Only that 
 
 A single repo has its own three folders in `repos/<owner>/<repo>/`, an organization in `orgs/<name>/` and a folder in `local/`, so they never replace your full scan. Git ignores all of these folders, and only your user account can open them.
 
-If one repo can't be read, the others are still scanned, and the report starts with "NOT COMPLETE" and names it. If a scanner fails altogether, Vulnt stops and keeps the last results. Semgrep only runs again for a repo when its code or the rules changed.
+If one repo can't be read, the others are still scanned, and the report starts with "NOT COMPLETE" and names it. If a scanner fails altogether, Vulnt stops and keeps the last results. Semgrep and DeepSecrets only run again for a repo when its code or their rules changed.
 
 ### In a script or CI
 
@@ -103,7 +104,7 @@ The defaults work without changes. To adjust them, make a file `vulnt.local.toml
 
 - repos to skip
 - how sure Semgrep and zizmor must be
-- when a key counts as unlikely
+- when a key counts as unlikely, and how sure DeepSecrets must be
 - files and folders to leave out of the risky code check, such as tests
 - findings that you accept
 - how long a repo counts as active after its last commit (365 days)
@@ -125,16 +126,17 @@ The end of the report lists what you accepted, so it's never forgotten.
 
 ## How accurate it is
 
-Measured on 30 December 2026, with the default settings:
+Measured on 31 December 2026, with the default settings:
 
 | What | Measured on | Result |
 | --- | --- | --- |
-| Leaked keys | [CredData](https://github.com/Samsung/CredData), 69 of its open-source repos with 2,366 labelled secrets, most of them test values | 94% of the labelled matches listed as likely keys were real. It found 24% of the secrets. Most of the others are short passwords and formats that Gitleaks has no rule for |
+| Leaked keys | [CredData](https://github.com/Samsung/CredData), 113 of its open-source repos with 4,303 labelled secrets, most of them test values | 90% of the labelled matches listed as likely keys were real. It found 28% of the secrets. With Gitleaks alone, that was 93% and 18% |
 | Risky code, Java | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkJava) 1.2, 2,740 cases | Found 69% of the holes, and flagged 39% of the safe cases |
-| Risky code, Python | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkPython) 0.1, 1,230 cases | Found 11% of the holes, and flagged 1% of the safe cases |
+| Risky code, Python | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkPython) 0.1, 1,230 cases | Found 19% of the holes, and flagged 6% of the safe cases. Without EyalSec's rules, that was 11% and 1% |
+| Risky code, Python apps | [RealVuln](https://github.com/kolega-ai/Real-Vuln-Benchmark), 66 apps that are unsafe on purpose, with 1,899 labelled holes | Found 19% of the holes, and 68% of what it flagged was a labelled hole. Without EyalSec's rules, that was 7% and 52% |
 | Vulnerable packages | `npm audit`, on 38 `package-lock.json` files | Listed 3,839 of the 3,847 vulnerabilities that npm reports, and 61 that it doesn't |
 
-So treat the package results as close to complete, and the others as a strong first look. **A clean report isn't proof that your code is safe**, above all in Python. To repeat the code measurements, run `.venv/bin/python tests/benchmark.py`.
+So treat the package results as close to complete, and the others as a strong first look. **A clean report isn't proof that your code is safe**, above all in Python. To repeat the OWASP measurements, run `.venv/bin/python tests/benchmark.py`.
 
 ## Privacy
 
@@ -147,7 +149,7 @@ So treat the package results as close to complete, and the others as a strong fi
 
 - A full scan covers the repos that your own account owns. Scan organizations and other people's repos by name.
 - It reads updates from Dependabot and from the Renovate app that Mend hosts on GitHub, not one you run yourself.
-- Short or simple passwords, and passwords inside a database address, are mostly not found.
+- Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed.
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
 - `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked.

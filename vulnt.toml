@@ -1,4 +1,4 @@
-# Choices the scan makes. What to look for comes from Gitleaks, Semgrep, zizmor, OSV.dev and CISA.
+# Choices the scan makes. What to look for comes from Gitleaks, DeepSecrets, Semgrep, EyalSec, zizmor, OSV.dev and CISA.
 # To keep your own choices out of Git, put them in vulnt.local.toml. What you set there replaces the same setting here.
 
 [repos]
@@ -12,6 +12,7 @@ broad_rules = ["generic-api-key", "private-key"]
 random_enough = 3.5
 random_enough_hex = 3.0    # for text of only 0-9 and a-f, which never goes above 4
 placeholder = 'example|placeholder|change[-_ ]?me|replace[-_ ]?me|dummy|your[-_ ]|x{5,}|\*{4,}|0{8,}|1234567|abcdefg|<[^>]+>|\$\{|\{\{'
+sure_enough = 5            # how sure DeepSecrets must be, from 0 to 10. What it is less sure of is listed as an unlikely key
 
 [code]
 confidence = ["MEDIUM", "HIGH"]    # which Semgrep and zizmor findings to use, by the tools' own confidence. Adding "LOW" finds more, and much more that is harmless
@@ -23,6 +24,10 @@ skip_folders = ["node_modules/", "vendor/", "Pods/", ".venv/", ".yarn/", "test/"
 [[code.skip_lines]]                # calls to your own computer are not insecure requests
 rule = "react-insecure-request"
 line = '//(localhost|127\.0\.0\.1)'
+
+[[code.skip_lines]]                # updating a record field by field is normal in Python web apps
+rule = "tainted-import-or-attribute"
+line = '\b(get|set)attr\('
 
 [summary]
 cve_score = 9.0      # vulnerabilities with this score or higher are listed one by one in the summary, for active repos

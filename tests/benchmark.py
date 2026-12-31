@@ -17,7 +17,8 @@ def main():
         if not os.path.isdir(f"{home}/{name}") and repos.run("clone", "-q", "--depth", "1", f"https://github.com/OWASP-Benchmark/{name}", f"{home}/{name}").returncode:
             sys.exit(f"{name} could not be downloaded")
     choices = tomllib.load(open(f"{ROOT}/vulnt.toml", "rb"))["code"]
-    rules = code.choose_rules(repos.fetch_rules(work, print)[0], f"{home}/rules.yml", choices)
+    semgrep_rules, _, python_rules = repos.fetch_rules(work, print)
+    rules = code.choose_rules((semgrep_rules, python_rules), f"{home}/rules.yml", choices)
     cwe = {r["id"]: {int(n) for n in re.findall(r"CWE-(\d+)", str((r.get("metadata") or {}).get("cwe")))} for r in rules}
     for name, answers in SETS.items():
         code.own_ignores(home, name, repos.files_in(f"{home}/{name}"), choices["skip_folders"])

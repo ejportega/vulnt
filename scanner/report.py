@@ -114,9 +114,9 @@ def render(d):
     for c in d["changes"]:
         say(f"  {c['change'].upper():<5}{c['what']:<14}{c['repo']}" + (f": {c['text']}" if c["what"] != "repo" else ""))
 
-    for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
+    for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history, and by DeepSecrets in the latest version. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
                               ("Risky code", "Code", "Found by Semgrep and zizmor in the latest version of each repo, most serious first. The descriptions and levels are theirs. These are places to look at, not proof of a hole." + (f" {n(s['code_not_read'], 'code file')} left out: tests, copied-in libraries, minified and very large files." if s.get("code_not_read") else "")),
-                              ("Unlikely keys", "Unlikely key", "These match a key pattern, but the text looks like a placeholder or isn't random enough, or the token has expired.")):
+                              ("Unlikely keys", "Unlikely key", "These look a bit like a key, but the text looks like a placeholder or isn't random enough, DeepSecrets isn't sure, or the token has expired.")):
         section(title, note)
         found = {}
         for m in d["matches"]:

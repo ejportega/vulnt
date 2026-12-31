@@ -24,8 +24,9 @@ CHANGES SINCE 22 DEC 2026, 09:30
 
 LIKELY KEYS
 ===========
-Found by Gitleaks in all files and the full history. The values are hidden. A key that was ever committed can
-still be read from the history, so revoke it even if the file is gone.
+Found by Gitleaks in all files and the full history, and by DeepSecrets in the latest version. The values are
+hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is
+gone.
 
   slack-bot-token  [Gitleaks]  1 place
   Identified a Slack Bot token, which may compromise bot integrations and communication channel security.
@@ -50,8 +51,8 @@ libraries, minified and very large files.
 
 UNLIKELY KEYS
 =============
-These match a key pattern, but the text looks like a placeholder or isn't random enough, or the token has
-expired.
+These look a bit like a key, but the text looks like a placeholder or isn't random enough, DeepSecrets isn't
+sure, or the token has expired.
 
   None found.
 
