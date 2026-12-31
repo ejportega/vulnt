@@ -462,6 +462,14 @@ def test_deepsecrets_places_are_kept_but_never_the_keys(repo, monkeypatch, tmp_p
     commit(b__py="y = 2\n"); look()
     assert len(ran) == 2
 
+def test_deepsecrets_matches_in_files_that_are_not_text_are_left_out(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    (folder / "rain.m4a").write_bytes(b"\0\1\2\nx://a:hunter-77@b\n")
+    commit(a__py='password = "hunter-77"\n')
+    what = "Secret in code: Password in URL"
+    look, _ = sure_of(folder, monkeypatch, tmp_path, ["rain.m4a", 2, 7, 2, 16, 9, what], ["a.py", 1, 13, 1, 22, 9, what])
+    assert [(h["File"], h["Secret"]) for h in look()] == [("a.py", "hunter-77")]
+
 @needs_gitleaks
 def test_deepsecrets_adds_passwords_and_does_not_repeat_keys(repo, monkeypatch, tmp_path):
     folder, rules, commit = repo
@@ -490,3 +498,14 @@ def test_rules_from_a_second_folder(tmp_path):
         (tmp_path / folder / "python" / "sqli.yaml").write_text(json.dumps(rule))
     kept = code.choose_rules([str(tmp_path / "one"), str(tmp_path / "two")], str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
     assert [r["id"] for r in kept] == ["python.sqli.sqli", "two.python.sqli.sqli"]
+
+def test_a_password_that_was_matched_in_part_is_hidden_whole():
+    d = keys.DOTS
+    for line, part, wanted in (("SECRET_KEY = 'abcd1234(xy)&z=9'", "abcd1234", f"SECRET_KEY = '{d}'"), ("SECRET_KEY = 'x&1(abcd1234)9'", "abcd1234", f"SECRET_KEY = '{d}'"), ('{"user": "me", "password": "it\'s-abcd1234!"}', "abcd1234", f'{{"user": "me", "password": "{d}"}}'),
+                               ("password: abcd1234#rest and more", "abcd1234", f"password: {d} and more"), (r'k = "a\"abcd1234\"b"', "abcd1234", f'k = "{d}"')):
+        assert keys.shown(line, False, part) == wanted
+    assert keys.without("print('fine', x)", {"abcd1234"}) == "print('fine', x)"
+    assert keys.without("run(" + "x" * 20 + " abcd12…", {"abcd1234"}) == "run(" + "x" * 20 + f" {d}…"
+    assert keys.without("k = 'abcd1234 (more of it…", {"abcd1234"}) == f"k = '{d}…"
+    data = scan.hide({"code": "k = 'ABCDEFGH1234~rest'", "file": "a.py"}, {"ABCDEFGH1234"})
+    assert data == {"code": f"k = '{d}'", "file": "a.py"}

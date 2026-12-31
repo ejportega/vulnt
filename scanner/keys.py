@@ -16,11 +16,27 @@ def expiry(text):
 def secret_like(run):
     return len(run) >= 20 and bool(re.search(r"\d", run)) and bool(re.fullmatch(r"[0-9a-fA-F]+", run) or (re.search(r"[a-z]", run) and re.search(r"[A-Z]", run)))
 
+DOTS = "••••••••"
+QUOTED = re.compile(rf"""(["'`])(?:\\.|(?!\1).)*?{DOTS}(?:\\.|(?!\1|…$).)*(\1|…$)""")
+BESIDE = re.compile(rf"""[^\s"'`=:]*{DOTS}(?:(?!…$)[^\s"'`])*""")
+
+def whole(line):
+    """Hides everything around the dots too: the rest of the quoted text, or what is attached to them. A scanner sometimes matches only a part of a password."""
+    return BESIDE.sub(DOTS, QUOTED.sub(lambda m: m[1] + DOTS + m[2], line))
+
+def without(line, passwords):
+    """The line with these passwords hidden, also one that is cut off at the end of a long line."""
+    hidden = line
+    for p in sorted(passwords, key=len, reverse=True):
+        hidden = hidden.replace(p, DOTS)
+        if line.endswith("…") and (n := next((n for n in range(len(p) - 1, 3, -1) if hidden.endswith(p[:n] + "…")), 0)):
+            hidden = hidden[:-n - 1] + DOTS + "…"
+    return whole(hidden) if hidden != line else line
+
 def shown(line, is_key=False, secret=""):
     """One line of code, with anything that looks like a secret hidden, and with this secret hidden however it looks."""
-    for p in sorted({secret.strip(), *parts(secret)} - {""}, key=len, reverse=True):
-        line = line.replace(p, "••••••••")
-    line = RUN.sub(lambda m: "••••••••" if is_key or secret_like(m[0]) else m[0], line.strip())
+    line = without(line, {secret.strip(), *parts(secret)} - {""})
+    line = RUN.sub(lambda m: DOTS if is_key or secret_like(m[0]) else m[0], line.strip())
     return line if len(line) <= 200 else line[:200] + "…"
 
 def parts(secret):

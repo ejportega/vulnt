@@ -61,8 +61,12 @@ def matches(folder, files, kept):
         if file not in files:
             continue
         if file not in texts:
-            with open(f"{folder}/{file}", errors="replace", newline="") as f:
-                texts[file] = f.read().split("\n")
+            with open(f"{folder}/{file}", "rb") as f:
+                data = f.read()
+            # sound, pictures and other files that aren't text, as Git tells them apart, only match by chance
+            texts[file] = None if b"\0" in data[:8000] else data.decode(errors="replace").split("\n")
+        if texts[file] is None:
+            continue
         block = texts[file][line - 1:end]
         block[-1] = block[-1][:stop - 1]
         block[0] = block[0][start - 1:]

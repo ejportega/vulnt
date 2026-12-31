@@ -12,9 +12,9 @@ def hide(value, secrets):
     any_ = re.compile("|".join(map(re.escape, sorted(secrets, key=len, reverse=True))))
     def clean(v):
         if isinstance(v, str):
-            return any_.sub("••••••••", v)
+            return any_.sub(keys.DOTS, v)
         if isinstance(v, dict):
-            return {k: clean(x) for k, x in v.items()}
+            return {k: keys.whole(clean(x)) if k == "code" and isinstance(x, str) and any_.search(x) else clean(x) for k, x in v.items()}
         return [clean(x) for x in v] if isinstance(v, list) else v
     return clean(value)
 
@@ -121,8 +121,7 @@ def scan(root, choices, say, target=""):
         if kind == "Code":
             about["level"] = max((says.get(p, {}).get("level", "Low") for p in parts), key=code.ORDER.index)
         for p in found:
-            for password in sorted(near[r, p["file"]], key=len, reverse=True):
-                p["code"] = p["code"].replace(password, "••••••••")
+            p["code"] = keys.without(p["code"], near[r, p["file"]])
             p["link"] = f"{repos[r]['url']}/blob/{'HEAD' if p['latest'] else p['commit']}/{urllib.parse.quote(p['file'])}#L{p['line']}" if repos[r]["url"] else ""
         first = next((p for p in found if not p.get("test")), found[0])
         # a key's id also depends on its commit and line, because one file can hold several keys
