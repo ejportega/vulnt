@@ -24,7 +24,8 @@ def run(folder):
     """What DeepSecrets says about a folder: [[file, line, column, last line, last column, how sure it is (0 to 10), what it is]]. Its report hides
     only half of each key, so only this user can open it, and it is deleted straight away."""
     with tempfile.TemporaryDirectory() as tmp:
-        p = subprocess.run([f"{HOME}/bin/deepsecrets", "--target-dir", os.path.abspath(folder), "--outformat", "sarif", "--outfile", f"{tmp}/found.json", "--process-count", "1", "--ci"],
+        p = subprocess.run([f"{HOME}/bin/deepsecrets", "--target-dir", os.path.abspath(folder), "--outformat", "sarif", "--outfile", f"{tmp}/found.json", "--process-count", "1", "--ci",
+                            "--multiprocessing-context", "spawn"],  # its own choice, forkserver, needs a Unix socket, which some computers don't allow
                            cwd=tmp, env=PLAIN, capture_output=True, text=True, timeout=1800)
         if p.returncode or not os.path.exists(f"{tmp}/found.json"):
             raise OSError((p.stderr or p.stdout).strip()[-300:])

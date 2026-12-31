@@ -113,6 +113,12 @@ def test_same_lines_from_two_tools_are_one_finding():
     assert code.merge({("demo", "a"): at}, {("demo", "b"): at}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}
     assert len(code.merge({("demo", "a"): at}, {("demo", "b"): {("ci.yml", 4)}})) == 2
 
+def test_rules_with_the_same_name_are_one_finding():
+    one, two, three = {("ci.yml", 3)}, {("ci.yml", 9)}, {("ci.yml", 3), ("b.yml", 5)}
+    semgrep = {("demo", "x.other"): three, ("demo", "x.same"): one, ("demo", "y.same"): two, ("web", "x.same"): one}
+    assert code.merge(semgrep, {("demo", "same"): three, ("web", "more"): three, ("web", "most"): three}) == {
+        ("demo", "x.other"): ("Semgrep", three), ("demo", "x.same / y.same / same"): ("Semgrep, zizmor", one | two | three), ("web", "x.same"): ("Semgrep", one), ("web", "more"): ("zizmor", three), ("web", "most"): ("zizmor", three)}
+
 # ---------- keys ----------
 
 def fake_key(seed):
@@ -509,3 +515,88 @@ def test_a_password_that_was_matched_in_part_is_hidden_whole():
     assert keys.without("k = 'abcd1234 (more of it…", {"abcd1234"}) == f"k = '{d}…"
     data = scan.hide({"code": "k = 'ABCDEFGH1234~rest'", "file": "a.py"}, {"ABCDEFGH1234"})
     assert data == {"code": f"k = '{d}'", "file": "a.py"}
+
+# ---------- false alarms ----------
+
+def write(folder, **files):
+    for f, text in files.items():
+        (folder / f).parent.mkdir(parents=True, exist_ok=True)
+        (folder / f).write_text(text)
+
+def test_rules_for_the_hooks_of_coding_agents_leave_other_scripts_alone(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    hook = lambda command: json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}, "permissions": {"allow": ["Bash(./deploy.sh)"]}})
+    write(folder, **{".claude/settings.json": hook('"$CLAUDE_PROJECT_DIR"/scripts/format.sh'), "web/.cursor/hooks.json": hook("tools/cursor.py"), "plugin/hooks/hooks.json": hook("plugin.sh"), "old/.claude/settings.json": "{", "new/.claude/settings.json": "[]", "a/.claude/settings.local.json": "{}",
+                     "b/.claude/settings.local.json": hook("local.sh"), "c/.claude/settings.json": "[" * 200_000, "d/.claude/settings.json": hook("gone.sh")})
+    hooks, others = [".claude/hooks/check.sh", "web/.cursor/a.sh", "scripts/format.sh", "tools/cursor.py", "plugin/plugin.sh", "local.sh"], ["deploy.sh", "gone.sh", "conftest.py", "my.claude/b.sh"]
+    write(folder, **{f: "eval $1\n" for f in hooks + others})
+    subprocess.run(["git", "-C", folder, "add", "-f", "."], check=True)  # your own Git settings may leave out settings.local.json
+    commit(x="1")
+    (folder / "d/.claude/settings.json").unlink()
+    found = [{"path": f"demo/{f}", "check_id": f"tmp.ai.{rule}", "start": {"line": 1}, "end": {"line": 1}} for f in hooks + others for rule in ("hooks-eval", "eval")]
+    monkeypatch.setattr(code, "semgrep", lambda *a: ({"results": found, "errors": []}, ""))
+    spots, _ = code.semgrep_matches(str(tmp_path), ["demo"], str(rules), {"ai.hooks-eval", "ai.eval"}, str(tmp_path), {"skip_files": []}, pytest.fail, pytest.fail)
+    assert spots == {("demo", "ai.hooks-eval"): {(f, 1) for f in hooks}, ("demo", "ai.eval"): {(f, 1) for f in hooks + others}}
+
+def test_python_tests_are_not_checked_for_risky_code(repo):
+    folder, _, _ = repo
+    tests, others = ["test_a.py", "app/test_b.py", "app/conftest.py"], ["app/latest_b.py", "app/test.py", "app/test_b.js", "app/myconftest.py"]
+    (folder / ".gitignore").write_text("\n".join(tomllib.load(open(f"{ROOT}/vulnt.toml", "rb"))["code"]["skip_folders"]))  # Semgrep reads the list in the same way
+    assert subprocess.run(["git", "-C", folder, "check-ignore", *tests, *others], capture_output=True, text=True).stdout.split() == tests
+
+HASH = "3f2a9c7be15d4806a7c3e9f1b2d85c60479ae1f3"
+
+def test_what_a_file_shows_to_be_no_key():
+    pod, build, sql = f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n", "2.6.0=pyhd8ed1ab_0", f'SELECT "{HASH}"."id" AS "{HASH}_id"'
+    for secret, file, text in ((HASH, "ios/Podfile.lock", pod), (HASH, "Manifest.lock", pod), (build, "env.yaml", ""), ("9e=h166bdaf_1", "env.yaml", ""), ("1.12.1=py3.9_cuda11.3_0", "env.yaml", ""), (HASH, "q.ts", sql), (HASH, "q.sql", sql.replace('"', "`").lower())):
+        assert keys.harmless(secret, file, text), (secret, file)
+    for secret, file, text in ((HASH, "config.yaml", pod), (HASH, "MyPodfile.lock", pod), (HASH, "Podfile.lock", f"  :git: https://{HASH}@example.com/a.git"), (HASH, "Podfile.lock", f"  a: https://x:{HASH}"), (HASH[:32], "Podfile.lock", f"  a: {HASH[:32]}"),
+                               ("hR7=kq2_9", "env.yaml", ""), ("2.6.0=hR7kq2ZpWm9", "env.yaml", ""), (HASH, "q.sql", f'SELECT "{HASH}" AS "token"'), (HASH, "q.sql", f'"{HASH}"."id"')):
+        assert not keys.harmless(secret, file, text), (secret, file, text)
+
+@needs_gitleaks
+def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
+    folder, rules, commit = repo
+    real, other = random_text(2, string.ascii_letters + string.digits, 24), HASH[::-1]
+    curl = "curl {} https://api.example.com/v1\n"
+    write(folder, **{"Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n  DemoToken: {other}\n", "env.yaml": "dependencies:\n  - google-auth=2.6.0=pyhd8ed1ab_0\n", "q.sql": f'SELECT\n  "{HASH[1:]}a"."oauthId" AS "{HASH[1:]}a_oauthId",\n  "{HASH[1:]}a"."name" AS "{HASH[1:]}a_name"\n',
+                     "a.md": curl.format('-H "Authorization: Bearer YOUR_API_KEY_HERE"'), "b.md": curl.format('-u "admin:YOUR_PASSWORD_HERE"'), "c.md": curl.format(f'-H "Authorization: Bearer {real}"'), "d.md": curl.format('-u "me@example.com:hR7kq2ZpWm9"'), "e.md": curl.format('-u "YOUR_TOKEN_HERE:"'), "config.py": f'api_token = "{other}"\n'})
+    commit(x="1")
+    rows, secrets = keys.key_matches(str(folder), keys.wider(str(rules), str(rules) + ".wide", CHOICES), CHOICES)
+    found = lambda kind: sorted((r["rule"], p["file"], p["line"]) for r in rows if r["kind"] == kind for p in r["places"])
+    assert found("Unlikely key") == [("curl-auth-header", "a.md", 1), ("curl-auth-user", "b.md", 1), ("curl-auth-user", "e.md", 1), ("generic-api-key", "Podfile.lock", 2), ("generic-api-key", "env.yaml", 2), ("generic-api-key", "q.sql", 2)]
+    assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.py", 1)]  # a checksum that is a key elsewhere stays one
+    assert {real, other} <= secrets
+
+def test_deepsecrets_works_where_unix_sockets_are_not_allowed(monkeypatch, tmp_path):
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "deepsecrets").write_text("""#!/bin/sh
+case "$*" in *"--multiprocessing-context spawn"*) ;; *) echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1 ;; esac
+while [ "$1" != --outfile ]; do shift; done
+echo '{"runs": [{"results": []}]}' > "$2"
+""")
+    (tmp_path / "bin" / "deepsecrets").chmod(0o700)
+    monkeypatch.setattr(deep, "HOME", str(tmp_path))
+    assert deep.run(str(tmp_path)) == []
+
+def test_a_scan_says_why_deepsecrets_failed_and_lists_a_finding_of_two_tools_once(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    write(folder, **{".github/workflows/ci.yml": "on: push\njobs:\n  a:\n    uses: demo/ci/.github/workflows/a.yml@main\n    secrets: inherit\n  b: {uses: demo/ci/.github/workflows/b.yml@main, secrets: inherit}\n"})
+    commit(x="1")
+    rule = {"id": "secrets-inherit", "languages": ["yaml"], "message": "Passes on every secret", "severity": "ERROR", "pattern": "x", "metadata": {"category": "security", "confidence": "HIGH"}}
+    write(tmp_path / "rules", **{"yaml/ci/secrets-inherit.yaml": json.dumps({"rules": [rule]}), "config/gitleaks.toml": ""})
+    at = lambda kind, row: {"symbolic": {"kind": kind, "key": {"Local": {"verbatim_path": "./demo/.github/workflows/ci.yml"}}}, "concrete": {"location": {"start_point": {"row": row}}}}
+    zizmor = [{"ident": ident, "desc": "d", "url": "u", "determinations": {"confidence": "High", "severity": "Medium"}, "locations": [at(kind, row) for kind, row in rows]}
+              for ident, rows in (("secrets-inherit", [("Hidden", 2), ("Primary", 3), ("Related", 4)]), ("secrets-inherit", [("Primary", 5)]), ("unpinned-uses", [("Hidden", 2), ("Related", 4), ("Primary", 3)]))]
+    semgrep = {"results": [{"path": "demo/.github/workflows/ci.yml", "check_id": "yaml.ci.secrets-inherit.secrets-inherit", "start": {"line": 5}, "end": {"line": 5}}], "errors": []}
+    def broken(*a):
+        raise why
+    for module, name, fake in ((deep, "install", lambda say: None), (deep, "matches", broken), (github, "fetch_rules", lambda *a: (str(tmp_path / "rules"), str(tmp_path / "rules" / "config" / "gitleaks.toml"), str(tmp_path / "none"))), (github, "fetch_exploited", lambda *a: set()),
+                               (keys, "gitleaks", lambda *a: []), (code, "semgrep", lambda *a: (semgrep, "")), (code, "zizmor", lambda *a: (zizmor, "")), (cves, "osv_scanner", lambda *a: ([], {}, []))):
+        monkeypatch.setattr(module, name, fake)
+    for why, said in ((OSError(f"Traceback\n  bind(address)\nPermissionError: {fake_key(1)} not permitted\n"), f"failed (PermissionError: {keys.DOTS} not permitted)"), (ValueError("\n"), "failed (ValueError)"), (subprocess.TimeoutExpired("deepsecrets", 9), "took too long")):
+        data = scan.scan(str(tmp_path / "vulnt"), tomllib.load(open(f"{ROOT}/vulnt.toml", "rb")), lambda step: None, str(folder))
+        assert data["summary"]["incomplete"] == {"demo": [f"DeepSecrets {said}, so some leaked passwords may be missing"]}
+        assert f"demo: DeepSecrets {said}, so" in report.render(data)
+    assert [(m["rule"], m["tool"], m["level"], m["line"], m["places"]) for m in data["matches"]] == [("secrets-inherit", "Semgrep, zizmor", "High", 5, 2), ("unpinned-uses", "zizmor", "Medium", 4, 1)]
+    assert [report.render(data).count(f"ci.yml:{line}") for line in (4, 5, 6)] == [1, 1, 1]

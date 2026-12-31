@@ -152,6 +152,7 @@ So treat the package results as close to complete, and the others as a strong fi
 - Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed.
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
+- Semgrep's rules for the hooks of Claude Code and Cursor are used only on those hooks, because they flag too much in other scripts.
 - `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked.
 - It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo.
 - It doesn't check Swift and CocoaPods packages.

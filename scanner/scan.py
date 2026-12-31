@@ -114,7 +114,7 @@ def scan(root, choices, say, target=""):
 
     def add(r, kind, tool, rule, found, **more):
         parts = rule.split(" / ")
-        about, rule = {"says": "", "more": "", **says.get(parts[0], {})}, " / ".join(map(code.short, parts))
+        about, rule = {"says": "", "more": "", **says.get(parts[0], {})}, " / ".join(dict.fromkeys(map(code.short, parts)))
         found = [p for p in found if not accepted.has(r, {rule, *map(code.short, parts)}, [p["file"]])]
         if not found:
             return
@@ -156,7 +156,8 @@ def scan(root, choices, say, target=""):
         try:
             more = deep.matches(folder(r), files[r], f"{work}/deepsecrets/{r}.json")
         except (subprocess.SubprocessError, OSError, ValueError, LookupError) as e:
-            failed(r, "DeepSecrets " + ("took too long" if isinstance(e, subprocess.TimeoutExpired) else "failed") + ", so some leaked passwords may be missing")
+            why = keys.shown((str(e).strip() or type(e).__name__).splitlines()[-1])
+            failed(r, "DeepSecrets " + ("took too long" if isinstance(e, subprocess.TimeoutExpired) else f"failed ({why})") + ", so some leaked passwords may be missing")
         for x in more:
             near[r, x["File"]] |= {p for p in x["Secret"].split("\n") if len(p.strip()) >= 4}
         try:
