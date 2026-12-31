@@ -29,6 +29,12 @@ def fix(group):
     fixes = [h["fixed_in"] for h in group]
     return max(fixes, key=version_key) if all(fixes) else "partly, " + max(fixes, key=version_key) if any(fixes) else "no fix yet"
 
+def fix_from(group):
+    """The advisory that the version in fix comes from. Its text can say something else than its range, so the report names it."""
+    return max(group, key=lambda h: (version_key(h["fixed_in"]), bool(h.get("fix_from")))).get("fix_from", "")  # of two with the same version, the one that names its advisory
+
+few = lambda names: ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+
 def worst(group):
     top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), not h.get("exploited"), -(h["score"] or 0), h["cve"]))["cve"]
     return top if len(group) == 1 else f"{top} and {len(group) - 1} more"
@@ -142,9 +148,11 @@ def render(d):
         say(f"  {first['repo']}: {first['package']} {first['version']}  score {score(g)}, {count}" + ("  [development only]" if first["development"] else "") + (f"  [{ATTACKED}]" if any(h.get("exploited") for h in g) else ""))
         say(f"      {worst(g)}" + (f": {clean(first['title'])}" if len(g) == 1 and first["title"] else ""))
         fixes = fix(g)
-        say(f"      Fix: {fixes}" + (f", in pull request #{update['number']}" if update else "" if fixes == "no fix yet" else ", no pull request yet"))
+        say(f"      Fix: {fixes}" + (f", in pull request #{update['number']}" if update else "" if fixes == "no fix yet" else ", no pull request yet") + (f" (version range from {fix_from(g)})" if fix_from(g) else ""))
         if len(first["way"]) > 1:
             say(f"      Comes with: {' > '.join(first['way'][:-1])}")
+        if first.get("workspaces"):
+            say(f"      Workspaces: {few(['(root)' if w == '.' else w for w in first['workspaces']])}")
     if not active:
         say("  None found." if not blind else "  None found in the packages that could be checked.")
     if blind:
@@ -153,7 +161,7 @@ def render(d):
             for f in r.get("unlocked", []):
                 say(f"  {r['repo']}: {f}")
             if r.get("loose"):
-                say(f"  {r['repo']}: " + ", ".join(r["loose"][:12]) + (f" and {len(r['loose']) - 12} more" if len(r["loose"]) > 12 else "") + " in a requirements file")
+                say(f"  {r['repo']}: {few(r['loose'])} in a requirements file")
     if len(d["history"]) > 1:
         section("Vulnerabilities over time", (f"{here.capitalize()} over the last year, on days" if here else "Over the last year, on days") + " their packages changed, judged by what is known today.")
         out.extend(table(["Day", "Total", *LEVELS], [[h["day"], f"{h['total']:,}", *(f"{h[l.lower()]:,}" for l in LEVELS)] for h in d["history"]]))

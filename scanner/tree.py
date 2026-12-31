@@ -42,23 +42,39 @@ def uv(path):
             nodes[p["name"]] = (p["name"], p.get("version", ""), needs)
     return used, dev, nodes
 
-def pnpm(path):
-    d = yaml.load(open(path), Loader=LOADER)
-    peerless = lambda k: re.sub(r"\(.*", "", k)
+ASIDE = re.compile(r"(^|/)(docs?|tests?|e2e|examples?)(/|$)", re.I)  # workspaces in these folders count as development. Only exact names, so that an app called docs-api still counts as shipped
+
+def pnpm(path, folder):
+    """folder: where the lock file is in the repo. Workspaces are named by their place in the repo, and that is also what tells whether they are only for development."""
     def split(k):
-        name, _, version = peerless(k).lstrip("/").rpartition("@")
-        return (name, version) if name else tuple(k.lstrip("/").rsplit("/", 1))  # before version 6, it was /name/1.0.0
-    kept = d.get("snapshots") or d.get("packages") or {}
-    where = {}
-    for k in kept:
-        where.setdefault(split(k), k)
-    def find(name, version):
-        version = peerless(str(version["version"] if isinstance(version, dict) else version))
-        return where.get((name, version)) or where.get(split(version))  # an alias names the real package
-    nodes = {k: (*split(k), [find(n, v) for part in ("dependencies", "optionalDependencies") for n, v in (p.get(part) or {}).items()]) for k, p in kept.items()}
-    homes = (d.get("importers") or {".": d}).values()
-    asked = lambda *parts: {find(n, v) for h in homes for part in parts for n, v in (h.get(part) or {}).items()} - {None}
-    return asked("dependencies", "optionalDependencies"), asked("devDependencies"), nodes
+        name, mark, version = re.match(r"/?((?:@[^/]+/)?[^/@]*)([/@]?)([^(]*)", k).groups()
+        return name, version.split("_")[0] if mark == "/" else version  # before version 6, it was /name/1.0.0, or /name/1.0.0_peer@2.0.0
+    folder = re.sub(r"(^|/)common/config/(?:rush|subspaces(/[^/]+))(/variants/[^/]+)?$", r"\1common/temp\2", folder)  # Rush runs pnpm there, and then keeps the file here
+    kept, homes, told = {}, {}, {}
+    for d in filter(None, yaml.load_all(open(path), Loader=LOADER)):  # since version 11, a first document can hold pnpm itself and its plugins, and the second one can be empty
+        if "projects" in d:
+            raise ValueError("the new v13 format, which pnpm still changes often")
+        kept |= d.get("snapshots") or d.get("packages") or {}
+        told |= d.get("packages") or {}
+        for w, h in (d.get("importers") or {".": d}).items():
+            homes.setdefault(os.path.normpath(os.path.join(folder, w)), {}).update(h)
+    where = {k.lstrip("/"): k for k in kept}
+    def find(name, version, home=folder):
+        version = str(version["version"] if isinstance(version, dict) else version)
+        if version.startswith("link:"):
+            return os.path.normpath(os.path.join(home, version[5:]))  # another workspace
+        return where.get(f"{name}@{version}") or where.get(f"{name}/{version}") or where.get(version.lstrip("/"))  # an alias names the real package
+    said = lambda k, what: (told.get(k) or told.get(k.partition("(")[0]) or {}).get(what) or split(k)[what == "version"]  # of a package from a web address, the key holds the address, and since version 9 only `packages` has the version
+    nodes = {k: (said(k, "name"), said(k, "version"), [find(n, v) for part in ("dependencies", "optionalDependencies") for n, v in (p.get(part) or {}).items()]) for k, p in kept.items()}
+    asked = lambda w, *parts: {find(n, v, w) for part in parts for n, v in (homes[w].get(part) or {}).items()} - {None}
+    spaces = {}
+    for w in homes:
+        used, dev = asked(w, "dependencies", "optionalDependencies"), asked(w, "devDependencies", "configDependencies", "packageManagerDependencies")
+        nodes[w] = w, "", sorted(used)  # what a workspace that links to this one gets with it
+        nodes.setdefault(os.path.normpath(os.path.join(w, homes[w].get("publishDirectory") or "")), nodes[w])  # the link can go to the folder that it is published from
+        spaces[w] = (set(), used | dev) if ASIDE.search(w) else (used, dev)
+    used, dev = (set().union(*some) for some in zip(*spaces.values()))
+    return used, dev, nodes, spaces if len(spaces) > 1 or any(map(ASIDE.search, spaces)) else {}
 
 def yarn(path):
     """yarn.lock, old and new. Which packages the repo asks for is in the package.json beside it."""
@@ -97,13 +113,8 @@ def cargo(path):
 
 READERS = {"pnpm-lock.yaml": pnpm, "yarn.lock": yarn, "Cargo.lock": cargo, "bun.lock": bun, "package-lock.json": npm, "npm-shrinkwrap.json": npm, "uv.lock": uv}
 
-def ways_in(path):
-    """{(name, version): ([names from the package the repo asks for down to this one], only for development)}, by the shortest way."""
-    read = READERS.get(os.path.basename(path))
-    try:
-        used, dev, nodes = read(path) if read else (set(), set(), {})
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, yaml.YAMLError):
-        return {}
+def walk(used, dev, nodes):
+    """{(name, version): ([names from the package that is asked for down to this one], only for development)}, by the shortest way."""
     found, seen = {}, set()
     for first, only_dev in ((sorted(used), False), (sorted(dev - used), True)):  # what the repo ships with goes first
         queue = collections.deque((k, [k]) for k in first)
@@ -115,3 +126,17 @@ def ways_in(path):
             found.setdefault(nodes[k][:2], ([nodes[w][0] for w in way], only_dev))
             queue.extend((n, [*way, n]) for n in nodes[k][2])
     return found
+
+def ways_in(path, folder=""):
+    """What walk finds for the whole repo, with a third value: the workspaces that have the package. Those that ship it, or when none does, those that develop with it. For pnpm only."""
+    read = READERS.get(os.path.basename(path))
+    try:
+        used, dev, nodes, *more = pnpm(path, folder) if read is pnpm else read(path) if read else (set(), set(), {})
+        found = {k: (*v, []) for k, v in walk(used, dev, nodes).items()}
+        for w, (used, dev) in (more[0] if more else {}).items():
+            for k, (_, only_dev) in walk(used, dev, nodes).items():
+                if only_dev == found[k][1]:
+                    found[k][2].append(w)
+        return found
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, OSError, yaml.YAMLError):
+        return {}

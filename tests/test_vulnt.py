@@ -84,7 +84,7 @@ def test_long_history_is_thinned_out():
 def test_way_in(tmp_path):
     lock = tmp_path / "package-lock.json"
     lock.write_text(json.dumps({"packages": {"": {"dependencies": {"a": "1"}, "devDependencies": {"t": "1"}}, "node_modules/a": {"version": "1.0.0"}, "node_modules/t": {"version": "2.0.0", "dependencies": {"b": "1"}}, "node_modules/t/node_modules/b": {"version": "1.1.0"}}}))
-    assert tree.ways_in(str(lock)) == {("a", "1.0.0"): (["a"], False), ("t", "2.0.0"): (["t"], True), ("b", "1.1.0"): (["t", "b"], True)}
+    assert tree.ways_in(str(lock)) == {("a", "1.0.0"): (["a"], False, []), ("t", "2.0.0"): (["t"], True, []), ("b", "1.1.0"): (["t", "b"], True, [])}
     lock.write_text("not json")
     assert tree.ways_in(str(lock)) == {}
 
@@ -376,12 +376,317 @@ def test_withdrawn_vulnerabilities_are_left_out():
     assert holes_of(result) == []
 
 def test_ways_in_for_yarn_and_pnpm(tmp_path):
-    wanted = {("a", "1.0.0"): (["a"], False), ("t", "2.0.0"): (["t"], True), ("@s/b", "1.1.0"): (["t", "@s/b"], True)}
+    wanted = {("a", "1.0.0"): (["a"], False, []), ("t", "2.0.0"): (["t"], True, []), ("@s/b", "1.1.0"): (["t", "@s/b"], True, [])}
     (tmp_path / "package.json").write_text('{"dependencies": {"a": "^1.0.0"}, "devDependencies": {"t": "^2.0.0"}}')
     (tmp_path / "yarn.lock").write_text('# yarn lockfile v1\n\na@^1.0.0:\n  version "1.0.0"\n\nt@^2.0.0:\n  version "2.0.0"\n  dependencies:\n    "@s/b" "^1.0.0"\n\n"@s/b@^1.0.0":\n  version "1.1.0"\n')
     assert tree.ways_in(str(tmp_path / "yarn.lock")) == wanted
     (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a: {specifier: ^1.0.0, version: 1.0.0}\n    devDependencies:\n      t: {specifier: ^2.0.0, version: 2.0.0(a@1.0.0)}\nsnapshots:\n  a@1.0.0: {}\n  t@2.0.0(a@1.0.0):\n    dependencies:\n      '@s/b': 1.1.0\n  '@s/b@1.1.0': {}\n")
     assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == wanted
+
+# What pnpm 11 writes when a project pins its version: first a document with pnpm itself and its plugins, then the packages of each workspace
+PNPM_ITSELF = """---
+lockfileVersion: '9.0'
+importers:
+  .:
+    configDependencies:
+      plugin: {specifier: 1.0.0, version: 1.0.0}
+    packageManagerDependencies:
+      pnpm: {specifier: ^11.0.0, version: 11.0.0}
+snapshots:
+  plugin@1.0.0: {}
+  pnpm@11.0.0: {}
+---
+"""
+WORKSPACES = """lockfileVersion: '9.0'
+importers:
+  .:
+    devDependencies:
+      runner: {specifier: ^1.0.0, version: 1.0.0}
+  apps/docs:
+    dependencies:
+      site: {specifier: ^1.0.0, version: 1.0.0}
+      both: {specifier: ^1.0.0, version: 1.0.0}
+    devDependencies:
+      style: {specifier: ^1.0.0, version: 1.0.0}
+  apps/server:
+    dependencies:
+      web: {specifier: ^1.0.0, version: 1.0.0(both@1.0.0)}
+      helper: {specifier: 'workspace:*', version: link:../../tests/(kit)/helper}
+    devDependencies:
+      site: {specifier: ^1.0.0, version: 1.0.0}
+  tests/(kit)/helper:
+    dependencies:
+      tiny: {specifier: ^1.0.0, version: 1.0.0}
+    optionalDependencies:
+      extra: {specifier: ^1.0.0, version: 1.0.0}
+    devDependencies:
+      style: {specifier: ^1.0.0, version: 1.0.0}
+snapshots:
+  both@1.0.0: {}
+  deep@1.0.0: {}
+  extra@1.0.0: {}
+  runner@1.0.0: {}
+  site@1.0.0:
+    dependencies:
+      deep: 1.0.0
+  style@1.0.0: {}
+  tiny@1.0.0: {}
+  web@1.0.0(both@1.0.0):
+    dependencies:
+      both: 1.0.0
+"""
+
+def test_pnpm_workspaces(tmp_path):
+    lock, server, helper = tmp_path / "pnpm-lock.yaml", "apps/server", "tests/(kit)/helper"
+    ways = lambda text: lock.write_text(text) and {k[0]: v for k, v in tree.ways_in(str(lock)).items() if k[1]}
+    wanted = {"runner": (["runner"], True, ["."]), "site": (["site"], True, ["apps/docs", server]), "deep": (["site", "deep"], True, ["apps/docs", server]),
+              "web": (["web"], False, [server]), "both": (["web", "both"], False, [server]), "style": (["style"], True, ["apps/docs", helper]), "tiny": ([helper, "tiny"], False, [server]), "extra": ([helper, "extra"], False, [server])}
+    assert ways(WORKSPACES) == wanted
+    itself = {"plugin": (["plugin"], True, ["."]), "pnpm": (["pnpm"], True, ["."])}
+    assert ways(PNPM_ITSELF + WORKSPACES) == wanted | itself
+    assert ways(PNPM_ITSELF) == {k: (way, dev, []) for k, (way, dev, _) in itself.items()}  # no packages yet, so the second document is empty
+    assert ways("importers:\n  .: {}\n  docs:\n    dependencies: {a: 1.0.0}\nsnapshots:\n  a@1.0.0: {}\n") == {"a": (["a"], True, ["docs"])}
+    lock.write_text("importers:\n  .:\n    dependencies: {a: 1.0.0}\npackages:\n  a@1.0.0: {name: [a]}\nsnapshots:\n  a@1.0.0: {}\n")
+    assert tree.ways_in(str(lock)) == {}  # not a file that pnpm wrote, and it can't stop the scan
+
+def test_pnpm_links_to_the_folder_that_a_workspace_is_published_from(tmp_path):
+    (tmp_path / "pnpm-lock.yaml").write_text("""importers:
+  apps/server:
+    dependencies: {helper: 'link:../../tests/helper/dist', web: 1.0.0}
+  apps/worker:
+    dependencies: {lib: 'link:../../lib'}
+  lib:
+    dependencies: {small: 1.0.0}
+    publishDirectory: ./build
+  other:
+    dependencies: {big: 1.0.0}
+    publishDirectory: ../lib
+  tests/helper:
+    dependencies: {tiny: 1.0.0}
+    publishDirectory: dist
+snapshots:
+  big@1.0.0: {}
+  small@1.0.0: {}
+  tiny@1.0.0: {}
+  web@1.0.0:
+    dependencies: {lib: 'link:lib/build'}
+""")
+    ways = tree.ways_in(str(tmp_path / "pnpm-lock.yaml"))
+    assert ways["tiny", "1.0.0"] == (["tests/helper", "tiny"], False, ["apps/server"])  # the app ships it, so it isn't only for tests
+    assert ways["small", "1.0.0"] == (["small"], False, ["apps/server", "apps/worker", "lib"])
+    assert ways["big", "1.0.0"] == (["big"], False, ["other"])  # a workspace that another one is published to stays what it is
+
+def test_rush_keeps_the_lock_file_in_another_folder_than_it_is_written_for(tmp_path):
+    def told(folder, up):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "pnpm-lock.yaml").write_text(f"importers:\n  .: {{}}\n  {up}/apps/one:\n    dependencies: {{a: 1.0.0}}\nsnapshots:\n  a@1.0.0: {{}}\n")
+        hole = holes_of(osv("a"))[0] | {"files": [f"{folder}/pnpm-lock.yaml"]}
+        cves.explain([hole], str(tmp_path))
+        return hole["workspaces"]
+    assert told("common/config/rush", "../..") == told("common/config/rush/variants/next", "../..") == ["apps/one"]
+    assert told("common/config/subspaces/main", "../../..") == told("common/config/subspaces/main/variants/next", "../../..") == ["apps/one"]
+    assert told("mono/common/config/rush", "../..") == ["mono/apps/one"]
+    assert told("uncommon/config/rush", "../..") == ["uncommon/apps/one"] and told("common/config/rush/tool", "..") == ["common/config/rush/apps/one"]
+
+def test_pnpm_keeps_a_package_once_for_each_set_of_peers(tmp_path):
+    lock = """importers:
+  apps/docs:
+    dependencies:
+      ui: {specifier: ^1.0.0, version: 1.0.0(peer@1.0.0)}
+      peer2: {specifier: 'npm:peer@2', version: peer@2.0.0}
+  apps/server:
+    dependencies:
+      ui: {specifier: ^1.0.0, version: 1.0.0(peer@2.0.0)}
+  apps/worker:
+    dependencies:
+      mine: {specifier: 'npm:ui@^1.0.0', version: SLASHui@1.0.0(peer@3.0.0)}
+snapshots:
+  SLASHpeer@1.0.0: {}
+  SLASHpeer@2.0.0: {}
+  SLASHpeer@3.0.0: {}
+""" + "".join(f"  SLASHui@1.0.0(peer@{n}.0.0):\n    dependencies: {{peer: {n}.0.0}}\n" for n in (1, 2, 3))
+    for slash in ("", "/"):  # version 6 of the file began each name with one
+        (tmp_path / "pnpm-lock.yaml").write_text(lock.replace("SLASH", slash))
+        ways = tree.ways_in(str(tmp_path / "pnpm-lock.yaml"))
+        assert [ways.get(("peer", f"{n}.0.0")) for n in (1, 2, 3)] == [(["ui", "peer"], True, ["apps/docs"]), (["ui", "peer"], False, ["apps/server"]), (["ui", "peer"], False, ["apps/worker"])]
+
+def test_pnpm_lock_file_from_before_version_6(tmp_path):
+    (tmp_path / "pnpm-lock.yaml").write_text("""lockfileVersion: 5.4
+dependencies:
+  '@s/ui': 1.0.0_@s+peer@2.0.0
+  a_b: 1.0.0_abcdefghijklmnopqrstuvwxyz
+  mine: /real/2.0.0
+  own: file:libs/own_one
+packages:
+  /@s/ui/1.0.0_@s+peer@2.0.0:
+    dependencies: {'@s/peer': 2.0.0, deep: 1.0.0_react@16.0.0}
+  /@s/peer/2.0.0: {}
+  /a_b/1.0.0_abcdefghijklmnopqrstuvwxyz: {}
+  /deep/1.0.0_react@16.0.0: {}
+  /real/2.0.0: {}
+  file:libs/own_one:
+    name: own
+    version: 0.1.0
+    dependencies: {last: 1.0.0}
+  /last/1.0.0: {}
+""")
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == {("@s/ui", "1.0.0"): (["@s/ui"], False, []), ("@s/peer", "2.0.0"): (["@s/ui", "@s/peer"], False, []), ("deep", "1.0.0"): (["@s/ui", "deep"], False, []),
+        ("a_b", "1.0.0"): (["a_b"], False, []), ("real", "2.0.0"): (["real"], False, []), ("own", "0.1.0"): (["own"], False, []), ("last", "1.0.0"): (["own", "last"], False, [])}
+
+def test_pnpm_keeps_an_underscore_in_a_newer_version(tmp_path):
+    (tmp_path / "pnpm-lock.yaml").write_text("importers:\n  .:\n    dependencies: {own: 'file:libs/own_one'}\nsnapshots:\n  own@file:libs/own_one: {}\n")
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == {("own", "file:libs/own_one"): (["own"], False, [])}
+
+def test_pnpm_package_from_a_web_address(tmp_path):
+    (tmp_path / "pnpm-lock.yaml").write_text("""lockfileVersion: '9.0'
+importers:
+  apps/docs:
+    dependencies:
+      left-pad: {specifier: 'https://example.com/left-pad.tgz', version: 'https://example.com/left-pad.tgz'}
+      ui: {specifier: 'https://example.com/ui.tgz', version: 'https://example.com/ui.tgz(peer@2.0.0)(left-pad@https://example.com/left-pad.tgz)'}
+  apps/server:
+    dependencies:
+      peer: {specifier: ^2.0.0, version: 2.0.0}
+packages:
+  left-pad@https://example.com/left-pad.tgz:
+    resolution: {tarball: 'https://example.com/left-pad.tgz'}
+    version: 1.0.0
+  peer@2.0.0: {}
+  ui@https://example.com/ui.tgz:
+    resolution: {tarball: 'https://example.com/ui.tgz'}
+    version: 3.0.0
+snapshots:
+  left-pad@https://example.com/left-pad.tgz: {}
+  peer@2.0.0: {}
+  ui@https://example.com/ui.tgz(peer@2.0.0)(left-pad@https://example.com/left-pad.tgz):
+    dependencies: {peer: 2.0.0}
+---
+importers:
+  tools:
+    devDependencies:
+      peer: {specifier: ^2.0.0, version: 2.0.0}
+packages:
+  peer@2.0.0: {}
+snapshots:
+  peer@2.0.0: {}
+""")  # the version is only in `packages`, and that section doesn't repeat the peers. The documents of one file are read as one
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == {("left-pad", "1.0.0"): (["left-pad"], True, ["apps/docs"]), ("ui", "3.0.0"): (["ui"], True, ["apps/docs"]), ("peer", "2.0.0"): (["peer"], False, ["apps/server"])}
+    hole = holes_of(osv())[0] | {"files": ["pnpm-lock.yaml"]}
+    assert cves.explain([hole], str(tmp_path)) == [] and (hole["development"], hole["workspaces"]) == (True, ["apps/docs"])
+    text = report.render(results(cves=[hole | {"repo": "demo", "active": True, "visibility": "Public"}]))
+    assert "demo: left-pad 1.0.0  score 9.8, 1 critical  [development only]" in text and "      Workspaces: apps/docs\n" in text
+    (tmp_path / "pnpm-lock.yaml").write_text("""lockfileVersion: '6.0'
+dependencies:
+  own: {specifier: 'file:libs/own', version: 'file:libs/own(peer@2.0.0)'}
+packages:
+  /peer@2.0.0: {}
+  file:libs/own(peer@2.0.0):
+    resolution: {directory: libs/own, type: directory}
+    name: own
+    version: 0.1.0
+    dependencies: {peer: 2.0.0}
+""")  # before version 9, each set of peers had its own entry with the name and version
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == {("own", "0.1.0"): (["own"], False, []), ("peer", "2.0.0"): (["own", "peer"], False, [])}
+
+def test_folders_that_count_as_development():
+    aside = lambda *paths: [bool(tree.ASIDE.search(p)) for p in paths]
+    assert all(aside("docs", "apps/docs", "doc/site", "test", "tests/smoke", "packages/e2e", "Examples/one", "example"))
+    assert not any(aside(".", "apps/docs-api", "apps/api-docs", "packages/latest", "packages/testing", "e2e-cloud", "tools/build", "website"))
+
+def test_report_tells_a_docs_workspace_from_the_app(tmp_path):
+    for folder, text in (("web", PNPM_ITSELF + WORKSPACES), ("old", WORKSPACES.replace("apps/server", "apps/old"))):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "pnpm-lock.yaml").write_text(text)
+    def told(package, *folders):
+        shelf = {os.path.join(f, "pnpm-lock.yaml"): "demo/web/package-lock.json" for f in folders}
+        holes = list(cves.gather(shelf, cves.by_file([osv(package)], "/work/repos"))[1].values())
+        cves.explain(holes, str(tmp_path))
+        text = report.render(results(cves=[holes[0] | {"repo": "demo", "active": True, "visibility": "Public"}]))
+        return holes[0]["development"], [l.strip() for l in text.split("\n") if l.startswith(("      Comes with", "      Workspaces"))], text.count("[development only]")
+    assert told("deep", "web") == (True, ["Comes with: site", "Workspaces: web/apps/docs, web/apps/server"], 2)
+    assert told("both", "web") == (False, ["Comes with: web", "Workspaces: web/apps/server"], 0)
+    assert told("tiny", "web") == (False, ["Comes with: web/tests/(kit)/helper", "Workspaces: web/apps/server"], 0)
+    assert told("both", "web", "old") == (False, ["Comes with: web", "Workspaces: old/apps/old, web/apps/server"], 0)
+    (tmp_path / "old" / "pnpm-lock.yaml").write_text(WORKSPACES.replace("      both: 1.0.0\n", "      tiny: 1.0.0\n"))
+    assert told("both", "old") == (True, ["Workspaces: old/apps/docs"], 2)
+    assert told("both", "old", "web") == (False, ["Comes with: web", "Workspaces: web/apps/server"], 0)  # one that ships it counts
+    assert told("both", "old", "lost") == (False, ["Workspaces: lost/pnpm-lock.yaml, old/apps/docs"], 0)  # and one that can't be read could be shipping it
+    (tmp_path / "alone").mkdir()
+    alone = lambda part: (tmp_path / "alone" / "pnpm-lock.yaml").write_text(f"importers:\n  .:\n    {part}: {{both: 1.0.0}}\nsnapshots:\n  both@1.0.0: {{}}\n")
+    alone("dependencies")
+    assert told("both", "alone", "web") == (False, ["Workspaces: alone/pnpm-lock.yaml, web/apps/server"], 0)  # a project without workspaces that ships it too
+    assert told("both", "alone", "old") == told("both", "alone") == (False, [], 0)
+    alone("devDependencies")
+    assert told("both", "alone", "web") == (False, ["Comes with: web", "Workspaces: web/apps/server"], 0)
+    (tmp_path / "pnpm-lock.yaml").write_text(WORKSPACES)
+    assert told("runner", "") == (True, ["Workspaces: (root)"], 2) and told("web", "") == (False, ["Workspaces: apps/server"], 0)
+    assert report.few(list("abcdefghijkl")) == "a, b, c, d, e, f, g, h, i, j, k, l" and report.few(list("abcdefghijklm")).endswith("k, l and 1 more")
+
+def test_lock_file_in_a_folder_that_counts_as_development(tmp_path):
+    home = tmp_path / "docs" / "demo"  # where the repo is on this computer says nothing
+    def told(folder, text):
+        (home / folder).mkdir(parents=True, exist_ok=True)
+        (home / folder / "pnpm-lock.yaml").write_text(text)
+        hole = holes_of(osv("a"))[0] | {"files": [os.path.join(folder, "pnpm-lock.yaml")]}
+        assert cves.explain([hole], str(home)) == []
+        return hole["development"], hole["workspaces"]
+    asks = lambda *places: "importers:\n" + "".join(f"  {p}:\n    dependencies: {{a: 1.0.0}}\n" for p in places) + "snapshots:\n  a@1.0.0: {}\n"
+    assert told("examples/shop", asks("apps/one", "apps/two")) == (True, ["examples/shop/apps/one", "examples/shop/apps/two"])
+    assert told("examples", asks("one", "../app")) == (False, ["app"])
+    assert told("docs", asks(".")) == (True, ["docs"])
+    assert told("web", asks(".")) == told("", asks(".")) == (False, [])
+    assert told("", asks("app", "docs")) == (False, ["app"]) and told("", asks("app", "lib")) == (False, ["app", "lib"])
+    linked = "importers:\n  app:\n    dependencies: {b: 1.0.0}\n  examples/lib:\n    dependencies: {a: 1.0.0}\nsnapshots:\n  a@1.0.0: {}\n  b@1.0.0:\n    dependencies: {lib: 'link:examples/lib'}\n"
+    assert told("web", linked) == (False, ["web/app"])  # a package that the app ships takes the example with it
+
+def test_lock_files_that_do_not_tell_are_named(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    files = {"new/pnpm-lock.yaml": '---\nimporters:\n  .:\n    packageManagerDependencies:\n      left-pad: {specifier: 1.0.0, version: 1.0.0}\nsnapshots:\n  left-pad@1.0.0: {}\n---\n{\n\t"lockfileVersion": "13.0",\n\t"projects": {".": {"dependencies": {"left-pad": "1.0.0"}}},\n\t"packages": {"left-pad@1.0.0": {}},\n}\n',
+             "old/package-lock.json": '{"lockfileVersion": 1, "dependencies": {"left-pad": {"version": "1.0.0"}}}', "shrunk/npm-shrinkwrap.json": '{"lockfileVersion": 1, "dependencies": {"left-pad": {"version": "1.0.0"}}}', "app/pnpm-lock.yaml": WORKSPACES + "  left-pad@1.0.0: {}\n", "php/composer.lock": "{}"}
+    for f, text in files.items():
+        (folder / f).parent.mkdir()
+        (folder / f).write_text(text)
+    commit(a="1")
+    for name in ("semgrep", "python"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "gitleaks" / "config").mkdir(parents=True)
+    (tmp_path / "gitleaks" / "config" / "gitleaks.toml").write_text("")
+    listed = lambda work, trial, *a: ([osv() | {"source": {"path": os.path.join(at, f)}} for at, _, some in os.walk(f"{work}/{trial}") for f in some], {}, [])
+    for where, name, answer in ((deep, "install", None), (deep, "matches", []), (keys, "key_matches", ([], set())), (code, "semgrep_matches", ({}, set())), (code, "workflow_matches", ({}, {})), (github, "fetch_exploited", set()),
+                                (github, "discover", ("me", {"demo": {"repo": "demo", "url": str(folder), "visibility": "Public", "fork": False}})), (updates, "read", ([], {}, {"demo": ("On", "")}, True)),
+                                (github, "fetch_rules", (str(tmp_path / "semgrep"), str(tmp_path / "gitleaks" / "config" / "gitleaks.toml"), str(tmp_path / "python")))):
+        monkeypatch.setattr(where, name, lambda *a, answer=answer: answer)
+    monkeypatch.setattr(cves, "osv_scanner", listed)
+    choices = tomllib.load(open(f"{ROOT}/vulnt.toml", "rb"))
+    look = lambda: [w for w in scan.scan(str(tmp_path / "vulnt"), choices, lambda step: None)["summary"]["warnings"] if "brings in" in w]
+    assert look() == ["demo: what brings in the packages of old/package-lock.json, shrunk/npm-shrinkwrap.json could not be read",  # npm 6 marks its development packages itself, so only the way is missing
+                      "demo: what brings in the packages of new/pnpm-lock.yaml could not be read, so some that you only use in development may be listed as shipped"]
+    choices["repos"]["active_days"] = -1
+    assert look() == []  # of a parked repo, the report only counts the vulnerabilities
+    choices["repos"]["active_days"] = 365
+    monkeypatch.setattr(cves, "osv_scanner", lambda *a: ([], {}, []))
+    assert look() == []  # nothing vulnerable, so nothing to explain
+
+def test_report_names_the_advisory_behind_a_fix():
+    result = osv(ids=("GHSA-aaaa-bbbb-cccc", "PYSEC-1"))
+    package = result["packages"][0]
+    package["vulnerabilities"].append({"id": "PYSEC-1", "affected": [{"package": {"name": "left-pad"}, "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "1.10.0"}]}]}]})
+    hole = holes_of(result)[0]
+    assert (hole["fixed_in"], hole["fix_from"]) == ("1.10.0", "PYSEC-1")
+    other = {**hole, "cve": "CVE-2026-0002", "fixed_in": "1.9.0", "fix_from": "GHSA-aaaa-bbbb-cccc"}
+    fixes = lambda *holes: [l.strip() for l in report.render(results(cves=[h | {"repo": "demo", "active": True, "visibility": "Public"} for h in holes])).split("\n") if "Fix: " in l]
+    assert fixes(other, hole) == ["Fix: 1.10.0, no pull request yet (version range from PYSEC-1)"]
+    none = holes_of(osv(events=({"introduced": "0"},)))[0]
+    assert none["fix_from"] == "" and fixes(none) == ["Fix: no fix yet"]
+    described = []
+    cves.add_described({"changes": ["left-pad 1.0.0 → 1.2.0"], "link": ""}, BODY, described)
+    assert described[0].keys() == hole.keys() and fixes(described[0]) == ["Fix: 1.2.0, no pull request yet"]  # Renovate doesn't say which advisory
+    assert [described[0][k] for k in ("fix_from", "workspaces", "development", "exploited")] == ["", [], False, False]
+    same = {**described[0], "fixed_in": "1.10.0"}  # the same version as the advisory gives, so that one is named
+    assert fixes(same, hole) == fixes(hole, same) == ["Fix: 1.10.0, no pull request yet (version range from PYSEC-1)"]
+    assert fixes(same, other) == fixes(other, same) == ["Fix: 1.10.0, no pull request yet"]  # an advisory with an earlier version isn't where this one comes from
+    del hole["fix_from"], hole["workspaces"]  # the last results can be from before these were kept
+    assert fixes(hole) == ["Fix: 1.10.0, no pull request yet"]
 
 def test_package_lists_without_a_lock_file(tmp_path):
     files = {"package.json": '{"dependencies": {"a": "1"}}', "sub/package.json": '{"dependencies": {"a": "1"}}', "sub/yarn.lock": "", "sub/deep/package.json": '{"devDependencies": {"a": "1"}}', "empty/package.json": '{"name": "x"}', "Podfile": "pod 'A'"}

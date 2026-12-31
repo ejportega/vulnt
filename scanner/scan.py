@@ -2,6 +2,7 @@
 import collections, datetime, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from . import code, compare, cves, deep, keys, repos as github, setup, updates
+from .report import few
 
 NAMES = ("summary", "repos", "matches", "places", "cves", "pulls", "history", "types", "changes")
 
@@ -199,7 +200,11 @@ def scan(root, choices, say, target=""):
                 if (why := next((w for b, w in broken.items() if b.endswith(f"/trial/{place}")), None)):
                     failed(r, f"OSV-Scanner could not read {f}, so its packages weren't checked ({why})")
     now = {r: list(found.get((r, "now"), {}).values()) for r in repos}
-    each(lambda r: cves.explain(now[r], folder(r)), repos)
+    for r, unclear in each(lambda r: cves.explain(now[r], folder(r)), repos).items():
+        marked = [f for f in unclear if os.path.basename(f) in ("package-lock.json", "npm-shrinkwrap.json")]  # npm's lock files say themselves which packages are only for development
+        for some, more in ((marked, ""), ([f for f in unclear if f not in marked], ", so some that you only use in development may be listed as shipped")):
+            if some and active[r]:
+                warnings.append(f"{r}: what brings in the packages of {few(some)} could not be read{more}")
     updates.compare(pulls, texts, found, now)
     if accepted.rules:  # an update's text can name one again
         now = {r: [h for h in now[r] if h["files"] or not accepted.has(r, h["ids"], [])] for r in now}

@@ -37,7 +37,7 @@ Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.gi
 - **A repo can't hide its problems.** Ignore files and comments inside the repos you scan don't count. Only your own settings do.
 - **It covers all your repos.** New ones are included on the next run, and so are the old ones you forgot about.
 - **It shows the fix, not only the problem.** Vulnt merges each [Renovate](https://docs.renovatebot.com) and Dependabot pull request in a local copy and scans the result. You see how many vulnerabilities it fixes, and whether it's ready, blocked or waiting.
-- **It explains where a vulnerable package comes from.** You see which package brings it in, and whether you only use it in development.
+- **It explains where a vulnerable package comes from.** You see which package brings it in, and whether you only use it in development. For pnpm, you also see which workspaces have it.
 - **It shows what changed.** Each report lists what's new or gone since the last scan.
 - **Your code stays with you.** The scanners run on your computer. No code or package names are sent to a scanning service.
 
@@ -153,7 +153,9 @@ So treat the package results as close to complete, and the others as a strong fi
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
 - `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked.
-- It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo.
+- It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo. Some lock files don't tell, such as those of npm 6, or can't be read for this yet, such as pnpm's new v13 format. The report then names the file.
+- It names the workspaces for pnpm only. Those in a folder named `docs`, `tests`, `e2e` or `examples` count as development, unless a workspace that you ship from the same lock file uses them. So does a pnpm project with its own lock file in such a folder. If the package is also in a lock file that names no workspaces, that file is listed next to them. A package that pnpm installs from a Git commit is checked by that commit, not by its name and version, so it gets no chain and no workspaces.
+- The version with the fix comes from the version range in the advisory that the report names. Sometimes the advisory's own text says that later versions are affected too, so read it before you rely on the fix.
 - It doesn't check Swift and CocoaPods packages.
 
 ## Work on Vulnt
