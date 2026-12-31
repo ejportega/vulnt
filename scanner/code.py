@@ -1,4 +1,4 @@
-"""Finds risky code with Semgrep's public security rules, and risky GitHub Actions workflows with zizmor, in the latest version of each repo."""
+"""Finds risky code with Semgrep's public security rules and EyalSec's for Python, and risky GitHub Actions workflows with zizmor, in the latest version of each repo."""
 import collections, fnmatch, glob, hashlib, json, os, re, subprocess
 from collections import defaultdict
 from importlib import metadata
@@ -10,11 +10,11 @@ LANGUAGES = {"py": "python", "js": "javascript", "jsx": "javascript", "mjs": "ja
              "go": "go", "rb": "ruby", "cs": "csharp", "c": "c", "cpp": "cpp", "rs": "rust", "swift": "swift", "sh": "bash", "scala": "scala", "dart": "dart", "liquid": "liquid", "gd": "gdscript"}
 SAME = {"ts": "typescript", "js": "javascript", "kt": "kotlin", "C#": "csharp", "py": "python"}
 
-def choose_rules(folder, out, choices):
-    """Writes the chosen security rules to one file and returns them. Different rules can share a name, so each one gets its path in front."""
+def choose_rules(folders, out, choices):
+    """folders: where the rules are. Writes the chosen security rules to one file and returns them. Different rules can share a name, so each one gets its path in front."""
     keep, seen, confidence = [], set(), {c.upper() for c in choices["confidence"]}
-    for f in sorted(glob.glob(f"{folder}/*/**/*.y*ml", recursive=True)):
-        path = os.path.relpath(f, folder)
+    for folder, f in ((folder, f) for folder in folders for f in sorted(glob.glob(f"{folder}/*/**/*.y*ml", recursive=True))):
+        path = os.path.relpath(f, os.path.dirname(folder) if folder != folders[0] else folder)  # the second folder's name goes in front, so its names never clash
         if ".test." in f or ".fixed." in f or path.startswith("generic/secrets/"):  # Gitleaks looks for those
             continue
         try:

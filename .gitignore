@@ -8,6 +8,7 @@
 /vulnt.local.toml
 /.results-*/
 /.venv/
+/.venv-keys/
 __pycache__/
 .pytest_cache/
 .DS_Store

@@ -1,7 +1,7 @@
 """One scan: update the copies, run every tool, and save the results only when all of it worked."""
 import collections, datetime, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
-from . import code, compare, cves, keys, repos as github, setup, updates
+from . import code, compare, cves, deep, keys, repos as github, setup, updates
 
 NAMES = ("summary", "repos", "matches", "places", "cves", "pulls", "history", "types", "changes")
 
@@ -97,8 +97,9 @@ def scan(root, choices, say, target=""):
             warnings.append("Changes that aren't committed yet were not scanned")
         if github.git(target, "rev-parse", "--is-shallow-repository").strip() == "true":
             warnings.append("This is a shallow clone, so keys in older commits can't be found. Run: git fetch --unshallow")
+    deep.install(say)
     say("Downloading the newest rules")
-    semgrep_rules, gitleaks_rules = github.fetch_rules(shared, warnings.append)
+    semgrep_rules, gitleaks_rules, python_rules = github.fetch_rules(shared, warnings.append)
     exploited = github.fetch_exploited(shared, warnings.append)
     def each(work, some):
         """{repo: result}, for many repos at once"""
@@ -109,6 +110,7 @@ def scan(root, choices, say, target=""):
     last = each(lambda r: github.last_work(folder(r)), repos)
     active = {r: one or bool(last[r]) and (today - datetime.date.fromisoformat(last[r])).days <= choices["repos"]["active_days"] for r in repos}  # a repo that you ask for gets the full report
     matches, places, secrets, says = [], [], set(), keys.rule_texts(gitleaks_rules)
+    near = collections.defaultdict(set)  # {(repo, file): the passwords that DeepSecrets found there}, also short ones and ordinary words
 
     def add(r, kind, tool, rule, found, **more):
         parts = rule.split(" / ")
@@ -119,6 +121,8 @@ def scan(root, choices, say, target=""):
         if kind == "Code":
             about["level"] = max((says.get(p, {}).get("level", "Low") for p in parts), key=code.ORDER.index)
         for p in found:
+            for password in sorted(near[r, p["file"]], key=len, reverse=True):
+                p["code"] = p["code"].replace(password, "••••••••")
             p["link"] = f"{repos[r]['url']}/blob/{'HEAD' if p['latest'] else p['commit']}/{urllib.parse.quote(p['file'])}#L{p['line']}" if repos[r]["url"] else ""
         first = next((p for p in found if not p.get("test")), found[0])
         # a key's id also depends on its commit and line, because one file can hold several keys
@@ -144,16 +148,25 @@ def scan(root, choices, say, target=""):
             versions[(r, version)] = shelf.add(folder(r), tree)
     each(keep_all, ready)
 
-    say("Running Gitleaks, Semgrep, zizmor and OSV-Scanner")
+    say("Running Gitleaks, DeepSecrets, Semgrep, zizmor and OSV-Scanner")
+    for old in set(os.listdir(f"{work}/deepsecrets") if os.path.isdir(f"{work}/deepsecrets") else ()) - {f"{r}.json" for r in ready}:
+        os.remove(f"{work}/deepsecrets/{old}")
     key_rules = keys.wider(gitleaks_rules, f"{tmp}/gitleaks.toml", choices["keys"])
     def find_keys(r):
+        more = []
         try:
-            return keys.key_matches(folder(r), key_rules, choices["keys"])
+            more = deep.matches(folder(r), files[r], f"{work}/deepsecrets/{r}.json")
+        except (subprocess.SubprocessError, OSError, ValueError, LookupError) as e:
+            failed(r, "DeepSecrets " + ("took too long" if isinstance(e, subprocess.TimeoutExpired) else "failed") + ", so some leaked passwords may be missing")
+        for x in more:
+            near[r, x["File"]] |= {p for p in x["Secret"].split("\n") if len(p.strip()) >= 4}
+        try:
+            return keys.key_matches(folder(r), key_rules, choices["keys"], more)
         except (subprocess.SubprocessError, OSError, ValueError) as e:
             failed(r, "Gitleaks " + ("took too long" if isinstance(e, subprocess.TimeoutExpired) else "failed") + ", so leaked keys are unknown")
             return [], set()
     with ThreadPoolExecutor(4) as pool:
-        rules = code.choose_rules(semgrep_rules, f"{tmp}/rules.yml", choices["code"])
+        rules = code.choose_rules((semgrep_rules, python_rules), f"{tmp}/rules.yml", choices["code"])
         for r in ready:
             code.own_ignores(home, r, files[r], choices["code"].get("skip_folders", []))
         semgrep = pool.submit(code.semgrep_matches, home, ready, f"{tmp}/rules.yml", {x["id"] for x in rules}, tmp, choices["code"], warnings.append, lambda r, why: failed(r, f"Semgrep failed, so risky code is unknown: {why.splitlines()[-1] if why else ''}"))
@@ -162,7 +175,9 @@ def scan(root, choices, say, target=""):
         for r, (rows, found) in zip(ready, pool.map(find_keys, ready)):
             secrets |= found
             for t in rows:
-                add(r, t["kind"], "Gitleaks", t["rule"], t["places"], random=t["random"], expires=t["expires"], test=t["test"])
+                if t["tool"] == "DeepSecrets":
+                    says.setdefault(t["rule"], {"says": f"{t['says']}.", "more": ""})
+                add(r, t["kind"], t["tool"], t["rule"], t["places"], random=t["random"], expires=t["expires"], test=t["test"])
         flagged, zizmor_says = zizmor.result()
         spots, scanned = semgrep.result()
         says |= zizmor_says | code.rule_texts(rules)
@@ -212,7 +227,7 @@ def scan(root, choices, say, target=""):
                "keys": total("keys"), "code": total("code"), **{f"code_{l.lower()}": sum(m["places"] for m in matches if m["kind"] == "Code" and m["level"] == l) for l in code.ORDER}, "code_not_read": code.not_read({r: files[r] for r in ready}, scanned, rules), "unlikely": total("unlikely"),
                "cves": len(holes), "cves_active": sum(h["active"] for h in holes), "exploited": sum(h["active"] and h["exploited"] for h in holes), **{f"active_{l.lower()}": sum(h["active"] and h["severity"] == l for h in holes) for l in cves.LEVELS},
                "ready": sum(p["state"] == "Ready to merge" for p in pulls), "pulls": sum(p["status"] == "Open" for p in pulls), "setups": sum(p["status"] == "Setup" for p in pulls),
-               "renovate_on": sum(r["renovate"] == "On" for r in rows), "semgrep_rules": len(rules), "rules_from": {n: github.git(f, "log", "-1", "--format=%h, %cs").strip() for n, f in (("semgrep-rules", semgrep_rules), ("gitleaks", os.path.dirname(os.path.dirname(gitleaks_rules))))},
+               "renovate_on": sum(r["renovate"] == "On" for r in rows), "semgrep_rules": len(rules), "rules_from": {n: github.git(f, "log", "-1", "--format=%h, %cs").strip() for n, f in (("semgrep-rules", semgrep_rules), ("eyalsec-rules", python_rules), ("gitleaks", os.path.dirname(os.path.dirname(gitleaks_rules))))},
                "cve_score": choices["summary"]["cve_score"], "active_days": choices["repos"]["active_days"], "accepted": accepted.rows(), "incomplete": incomplete, "updates_complete": whole, "warnings": warnings}
     data = {"summary": summary, "repos": rows, "matches": matches, "places": places, "cves": holes, "pulls": pulls, "history": cves.history(days, found, now, today.isoformat()), "types": code.languages({r: files[r] for r in ready}, rules)}
     data["changes"] = compare.changes(before, data)

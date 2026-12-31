@@ -1,7 +1,7 @@
 """Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
 import datetime, json, os, random, shutil, string, subprocess, tomllib
 import pytest
-from scanner import __main__ as command, code, compare, cves, keys, report, repos as github, scan, setup, tree, updates
+from scanner import __main__ as command, code, compare, cves, deep, keys, report, repos as github, scan, setup, tree, updates
 
 BODY = """This PR contains the following updates:
 
@@ -301,7 +301,7 @@ def test_rules_that_share_a_name_are_all_used(tmp_path):
     for lang in ("java", "kotlin"):
         (tmp_path / lang / "crypto").mkdir(parents=True)
         (tmp_path / lang / "crypto" / "weak-hash.yaml").write_text(rule(lang))
-    kept = code.choose_rules(str(tmp_path), str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
+    kept = code.choose_rules([str(tmp_path)], str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
     assert [r["id"] for r in kept] == ["java.crypto.weak-hash.weak-hash", "kotlin.crypto.weak-hash.weak-hash"]
     assert code.short(kept[0]["id"]) == "weak-hash" and code.rule_texts(kept)[kept[0]["id"]]["level"] == "High"
 
@@ -439,3 +439,54 @@ def test_a_repo_that_failed_once_is_downloaded_next_time(repo, tmp_path):
     github.git(str(copy), "init", "-q")  # what a scan leaves when it could not download the repo
     assert github.update(str(copy), str(folder)) == "" and (copy / "a.py").read_text() == "one\n"
     assert "nowhere" in github.sync({"b": {"url": str(tmp_path / "nowhere")}}, str(tmp_path / "home"), tries=1)["b"]
+
+# ---------- DeepSecrets ----------
+
+def sure_of(folder, monkeypatch, tmp_path, *found):
+    """What deep.matches makes of these places, without running DeepSecrets."""
+    (tmp_path / "keys").mkdir(exist_ok=True)
+    (tmp_path / "keys" / "installed.txt").write_text("deepsecrets==1")
+    ran = []
+    monkeypatch.setattr(deep, "HOME", str(tmp_path / "keys"))
+    monkeypatch.setattr(deep, "run", lambda f: ran.append(f) or [list(x) for x in found])
+    return lambda: deep.matches(str(folder), github.files_in(str(folder)), str(tmp_path / "kept" / "demo.json")), ran
+
+def test_deepsecrets_places_are_kept_but_never_the_keys(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    commit(a__py='x = 1\npassword = "hunter-77"\n')
+    look, ran = sure_of(folder, monkeypatch, tmp_path, ["a.py", 2, 13, 2, 22, 8, "Secret in code: Variable Naming"], ["not-in-git.py", 1, 1, 1, 5, 9, "x"])
+    hits = look()
+    assert [(h["Secret"], h["File"], h["StartLine"], h["RuleID"], h["Sure"]) for h in hits] == [("hunter-77", "a.py", 2, "variable-naming", 8)] and hits[0]["Commit"]
+    assert look() == hits and len(ran) == 1
+    assert "hunter-77" not in (tmp_path / "kept" / "demo.json").read_text()
+    commit(b__py="y = 2\n"); look()
+    assert len(ran) == 2
+
+@needs_gitleaks
+def test_deepsecrets_adds_passwords_and_does_not_repeat_keys(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    key = fake_key(1)
+    commit(a__py=f'k = "{key}"\npassword = "hunter-77"\nother = "maybe"\n')
+    what = "Secret in code: Variable Naming"
+    look, _ = sure_of(folder, monkeypatch, tmp_path, ["a.py", 1, 6, 1, 6 + len(key), 9, what], ["a.py", 2, 13, 2, 22, 5, what], ["a.py", 3, 10, 3, 15, 2, what])
+    rows, secrets = keys.key_matches(str(folder), str(rules), CHOICES, look())
+    assert sorted((r["kind"], r["tool"], r["places"][0]["line"]) for r in rows) == [("Key", "DeepSecrets", 2), ("Key", "Gitleaks", 1), ("Unlikely key", "DeepSecrets", 3)]
+    assert key in secrets and "hunter-77" not in secrets  # a short one is hidden where it was found, not in every text of the report
+    assert not any(s in json.dumps(rows) for s in (key, "hunter-77", "maybe"))
+
+@pytest.mark.skipif(not os.path.exists(f"{deep.HOME}/bin/deepsecrets"), reason="DeepSecrets isn't installed")
+def test_deepsecrets_itself(repo, tmp_path):
+    folder, _, commit = repo
+    (folder / "sp ace").mkdir()
+    (folder / "sp ace" / "ü.py").write_text('import os\ndb_password = "Zq8-hunter-77kT"\n')
+    commit(a__py="x = 1\n")
+    hits = deep.matches(str(folder), github.files_in(str(folder)), str(tmp_path / "kept.json"))
+    assert [(h["File"], h["StartLine"], h["Secret"]) for h in hits] == [("sp ace/ü.py", 2, "Zq8-hunter-77kT")] and hits[0]["Sure"] >= CHOICES["sure_enough"]
+
+def test_rules_from_a_second_folder(tmp_path):
+    rule = {"rules": [{"id": "sqli", "languages": ["python"], "message": "m", "severity": "ERROR", "pattern": "x", "metadata": {"category": "security", "confidence": "HIGH"}}]}
+    for folder in ("one", "two"):
+        (tmp_path / folder / "python").mkdir(parents=True)
+        (tmp_path / folder / "python" / "sqli.yaml").write_text(json.dumps(rule))
+    kept = code.choose_rules([str(tmp_path / "one"), str(tmp_path / "two")], str(tmp_path / "out.yml"), {"confidence": ["HIGH"], "audit_rules": False})
+    assert [r["id"] for r in kept] == ["python.sqli.sqli", "two.python.sqli.sqli"]

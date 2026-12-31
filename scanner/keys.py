@@ -1,4 +1,4 @@
-"""Finds leaked keys with Gitleaks, in every file and commit. The keys themselves stay in memory and are never written."""
+"""Finds leaked keys with Gitleaks, in every file and commit, and sorts them together with those from DeepSecrets. The keys themselves stay in memory and are never written."""
 import base64, datetime, json, os, re, subprocess, tempfile, tomllib
 from collections import defaultdict
 from .repos import PLAIN, git
@@ -79,8 +79,12 @@ def in_tests(file):
     """Whether a file is a test, an example or documentation, going by its path."""
     return bool(re.search(r"(^|[/._-])(tests?|specs?|__tests__|testdata|fixtures?|mocks?|examples?|samples?|demos?|docs?)([/._-]|$)", file, re.I))
 
-def key_matches(folder, config, choices):
-    """(rows, secrets). One row per key: the same key in several files is one row with several places."""
+def ordinary(secret):
+    """Whether a password could also be a normal word or name, such as postgres. Those are hidden where they were found, and not in the whole report."""
+    return len(secret) < 12 or not re.search(r"\d", secret)
+
+def key_matches(folder, config, choices, more=()):
+    """(rows, secrets). One row per key: the same key in several files is one row with several places. more: what DeepSecrets found."""
     broad, today = set(choices["broad_rules"]), datetime.date.today().isoformat()
     by_text = defaultdict(list)
     enough = lambda x: x["Entropy"] >= choices["random_enough_hex" if HEX.fullmatch(x["Secret"]) else "random_enough"]
@@ -93,12 +97,22 @@ def key_matches(folder, config, choices):
         if s not in exact and (same := next((e for e in exact if (s in e or e in s) and {x["File"] for x in by_text[s]} <= {x["File"] for x in by_text[e]}), None)):
             by_text[same] += by_text.pop(s)
 
+    for x in more:  # what Gitleaks has too, with a bit more or less around it, is the same key
+        s = x["Secret"]
+        same = s if s in by_text else next((e for e in by_text if min(len(s), len(e)) >= 8 and (s in e or e in s) and x["File"] in {y["File"] for y in by_text[e]}), s)
+        by_text[same].append(x)
+
     rows, secrets, unlikely = [], set(), {}
     for secret, hits in by_text.items():
-        rule = min(hits, key=lambda x: (x["RuleID"] in broad, x["Date"]))["RuleID"]
+        best = min(hits, key=lambda x: ("Sure" in x, x["RuleID"] in broad, x["Date"]))
+        rule, deep = best["RuleID"], "Sure" in best
         random, places, tokens, ends = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], defaultdict(list), ""
         for f in sorted({x["File"] for x in hits}):
-            first = min((x for x in hits if x["File"] == f), key=lambda x: (x["Date"], x["StartLine"]))  # the commit that brought it in
+            first = min((x for x in hits if x["File"] == f), key=lambda x: ("Sure" in x, x["Date"], x["StartLine"]))  # the commit that brought it in
+            if "Sure" in first:  # only DeepSecrets has it here, and it reads the latest version
+                line = git(folder, "show", f"HEAD:{f}").split("\n")[first["StartLine"] - 1:first["StartLine"]]
+                places.append({"file": f, "line": first["StartLine"], "latest": True, "code": line[0] if line else "", "commit": first["Commit"], "date": first["Date"], "branches": []})
+                continue
             then = git(folder, "show", f"{first['Commit']}:{f}").splitlines()
             block = then[first["StartLine"] - 1:first["EndLine"]]
             token = max(parts(secret), key=len, default=secret)
@@ -117,12 +131,13 @@ def key_matches(folder, config, choices):
             for p in places:
                 if p["file"] in files:
                     p["branches"] = branches.get(p["file"], [])
-        weak = (rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices))) or bool(ends and ends < today)
+        sure = max((x["Sure"] for x in hits if "Sure" in x), default=0) >= choices.get("sure_enough", 5)
+        weak = not sure and (deep or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices))) or bool(ends and ends < today)
         for p in places:
             p["code"] = shown(p["code"], not weak, secret)
-        row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}
+        row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "tool": "DeepSecrets" if deep else "Gitleaks", "says": best.get("Says", ""), "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}
         if not weak:
-            secrets |= parts(secret)
+            secrets |= parts(secret) if not (deep and ordinary(secret)) else set()
             rows.append(row)
         elif (same := unlikely.get((rule, places[0]["file"]))):  # unlikely ones are kept short: one row per rule and file
             known = {(p["file"], p["line"]) for p in same["places"]}

@@ -127,8 +127,8 @@ def sync(repos, home, tries=3):
 
 def fetch_rules(work, warn):
     """The newest public patterns. The last good copy stays when they can't be downloaded."""
-    semgrep, gitleaks = f"{work}/semgrep-rules", f"{work}/gitleaks"
-    for folder, url in ((semgrep, "https://github.com/semgrep/semgrep-rules"), (gitleaks, "https://github.com/gitleaks/gitleaks")):
+    semgrep, gitleaks, python = f"{work}/semgrep-rules", f"{work}/gitleaks", f"{work}/eyalsec-rules"
+    for folder, url in ((semgrep, "https://github.com/semgrep/semgrep-rules"), (gitleaks, "https://github.com/gitleaks/gitleaks"), (python, "https://github.com/EyalSec/semgrep-rules")):
         new = f"{folder}.new"
         shutil.rmtree(new, ignore_errors=True)
         if run("clone", "-q", "--depth", "1", url, new).returncode == 0:
@@ -138,7 +138,7 @@ def fetch_rules(work, warn):
             warn(f"The newest rules from {url} could not be downloaded, so the last copy was used")
         else:
             sys.exit(f"The rules from {url} could not be downloaded")
-    return semgrep, f"{gitleaks}/config/gitleaks.toml"
+    return semgrep, f"{gitleaks}/config/gitleaks.toml", python
 
 KEV = "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"
 
