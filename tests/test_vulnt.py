@@ -1,4 +1,4 @@
-"""Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks, and the first run downloads Opengrep, about 180 MB)"""
+"""Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks, and the Opengrep test needs one ./vulnt run, which downloads it)"""
 import datetime, fcntl, hashlib, json, os, random, shutil, stat, string, subprocess, tomllib
 import pytest, yaml
 from scanner import __main__ as command, code, compare, cves, deep, keys, report, repos as github, scan, setup, tree, updates
@@ -387,7 +387,8 @@ def test_the_rules_run_in_the_opengrep_that_was_downloaded(monkeypatch, tmp_path
     assert not {"--metrics", "--disable-version-check"} & set(asked)  # Opengrep sends nothing home, and stops at a flag that it doesn't know
 
 def test_opengrep_itself(repo, tmp_path):
-    code.install(lambda step: None)  # never skipped: without Opengrep, this test fetches it as a scan does
+    if not os.path.exists(code.ENGINE):  # tests download nothing: a scan fetches it, and where GitHub can't be reached nothing can
+        pytest.skip("Opengrep isn't downloaded yet")
     folder, _, commit = repo
     rules = {"java/lang/sqli.yaml": {"id": "sqli", "languages": ["java"], "mode": "taint", "pattern-sources": [{"pattern": "$R.getParameter(...)"}], "pattern-sinks": [{"pattern": "$S.execute(...)"}]},
              "ruby/lang/sha1.yaml": {"id": "sha1", "languages": ["ruby"], "pattern": "Digest::SHA1.$FUNC"}}
