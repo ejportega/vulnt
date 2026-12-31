@@ -69,6 +69,7 @@ def install(say, path=ENGINE):
         sys.exit(f"Opengrep has no build for {platform.system()} on {platform.machine()}, so nothing was scanned")
     say("Downloading Opengrep (only needed once)")
     new = f"{path}.{os.getpid()}"  # its own name, so two first runs at once can't spoil each other's file
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     try:  # curl, because it trusts the same certificates as the rest of this computer
         p = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", new, f"https://github.com/opengrep/opengrep/releases/download/v{VERSION}/opengrep_{build[0]}"], capture_output=True, text=True, timeout=1800)
         if p.returncode:

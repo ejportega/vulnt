@@ -1,4 +1,4 @@
-"""Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
+"""Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks, and the first run downloads Opengrep, about 180 MB)"""
 import datetime, fcntl, hashlib, json, os, random, shutil, stat, string, subprocess, tomllib
 import pytest, yaml
 from scanner import __main__ as command, code, compare, cves, deep, keys, report, repos as github, scan, setup, tree, updates
@@ -350,7 +350,6 @@ def test_ruby_patterns_match_calls_with_arguments_as_in_semgrep(tmp_path):
 def test_only_the_opengrep_that_was_tested_is_kept(monkeypatch, tmp_path, capfd):
     curl, asked, path, said = tmp_path / "bin" / "curl", tmp_path / "asked", tmp_path / "tools" / "opengrep", []
     curl.parent.mkdir()
-    path.parent.mkdir()
     curl.write_text('#!/bin/sh\necho "$@" >> "$ASKED"\nif [ -n "$FAILS" ]; then echo "curl: (22) error 404" >&2; exit 22; fi\nwhile [ "$1" != -o ]; do shift; done\nprintf engine > "$2"\n')
     curl.chmod(0o755)
     monkeypatch.setenv("PATH", f"{curl.parent}:{os.environ['PATH']}")
@@ -387,8 +386,8 @@ def test_the_rules_run_in_the_opengrep_that_was_downloaded(monkeypatch, tmp_path
     assert asked[0] == "scan" and "--disable-nosem" in asked and asked[-4:] == ["--output", f"{tmp_path}/semgrep.json", "--", "demo"]
     assert not {"--metrics", "--disable-version-check"} & set(asked)  # Opengrep sends nothing home, and stops at a flag that it doesn't know
 
-@pytest.mark.skipif(not os.path.exists(getattr(code, "ENGINE", "")), reason="Opengrep isn't downloaded yet. A scan does that, and so does tests/benchmark.py")
 def test_opengrep_itself(repo, tmp_path):
+    code.install(lambda step: None)  # never skipped: without Opengrep, this test fetches it as a scan does
     folder, _, commit = repo
     rules = {"java/lang/sqli.yaml": {"id": "sqli", "languages": ["java"], "mode": "taint", "pattern-sources": [{"pattern": "$R.getParameter(...)"}], "pattern-sinks": [{"pattern": "$S.execute(...)"}]},
              "ruby/lang/sha1.yaml": {"id": "sha1", "languages": ["ruby"], "pattern": "Digest::SHA1.$FUNC"}}
