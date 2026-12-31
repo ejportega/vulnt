@@ -546,7 +546,7 @@ def test_python_tests_are_not_checked_for_risky_code(repo):
 
 HASH = "3f2a9c7be15d4806a7c3e9f1b2d85c60479ae1f3"
 
-def test_what_a_file_shows_to_be_no_key():
+def test_what_its_lines_show_to_be_no_key():
     pod, build, sql = f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n", "2.6.0=pyhd8ed1ab_0", f'SELECT "{HASH}"."id" AS "{HASH}_id"'
     for secret, file, text in ((HASH, "ios/Podfile.lock", pod), (HASH, "Manifest.lock", pod), (build, "env.yaml", ""), ("9e=h166bdaf_1", "env.yaml", ""), ("1.12.1=py3.9_cuda11.3_0", "env.yaml", ""), (HASH, "q.ts", sql), (HASH, "q.sql", sql.replace('"', "`").lower())):
         assert keys.harmless(secret, file, text), (secret, file)
@@ -557,16 +557,20 @@ def test_what_a_file_shows_to_be_no_key():
 @needs_gitleaks
 def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
     folder, rules, commit = repo
-    real, other = random_text(2, string.ascii_letters + string.digits, 24), HASH[::-1]
+    real, other, used = random_text(2, string.ascii_letters + string.digits, 24), HASH[::-1], HASH[20:] + HASH[:20]
     curl = "curl {} https://api.example.com/v1\n"
-    write(folder, **{"Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n  DemoToken: {other}\n", "env.yaml": "dependencies:\n  - google-auth=2.6.0=pyhd8ed1ab_0\n", "q.sql": f'SELECT\n  "{HASH[1:]}a"."oauthId" AS "{HASH[1:]}a_oauthId",\n  "{HASH[1:]}a"."name" AS "{HASH[1:]}a_name"\n',
-                     "a.md": curl.format('-H "Authorization: Bearer YOUR_API_KEY_HERE"'), "b.md": curl.format('-u "admin:YOUR_PASSWORD_HERE"'), "c.md": curl.format(f'-H "Authorization: Bearer {real}"'), "d.md": curl.format('-u "me@example.com:hR7kq2ZpWm9"'), "e.md": curl.format('-u "YOUR_TOKEN_HERE:"'), "config.py": f'api_token = "{other}"\n'})
+    write(folder, **{"Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n  DemoToken: {other}\n", "env.yaml": "dependencies:\n  - google-auth=2.6.0=pyhd8ed1ab_0\n", "q.sql": f'SELECT\n  "users"."oauthId" AS "users_oauthId",\n  "{HASH[1:]}a"."name" AS "{HASH[1:]}a_name"\n',
+                     "a.md": curl.format('-H "Authorization: Bearer YOUR_API_KEY_HERE"'), "b.md": curl.format('-u "admin:YOUR_PASSWORD_HERE"'), "c.md": curl.format(f'-H "Authorization: Bearer {real}"'), "d.md": curl.format('-u "me@example.com:hR7kq2ZpWm9"'), "e.md": curl.format('-u "YOUR_TOKEN_HERE:"'), "config.py": f'api_token = "{other}"\n',
+                     "q.ts": f'const q = `SELECT "{used}"."oauthId" AS "{used}_oauthId", "{used}"."name" AS "{used}_name"`\n\nconst api_key = "{used}"\n'})
     commit(x="1")
-    rows, secrets = keys.key_matches(str(folder), keys.wider(str(rules), str(rules) + ".wide", CHOICES), CHOICES)
+    (folder / "q.sql").unlink()  # it is still in the history
+    commit(x="2")
+    unsure = {"RuleID": "entropy", "Secret": HASH, "File": "Podfile.lock", "StartLine": 2, "EndLine": 2, "Commit": "gone", "Date": "2026-01-01", "Entropy": 3.9, "Sure": 1}  # as DeepSecrets says it
+    rows, secrets = keys.key_matches(str(folder), keys.wider(str(rules), str(rules) + ".wide", CHOICES), CHOICES, [unsure])
     found = lambda kind: sorted((r["rule"], p["file"], p["line"]) for r in rows if r["kind"] == kind for p in r["places"])
     assert found("Unlikely key") == [("curl-auth-header", "a.md", 1), ("curl-auth-user", "b.md", 1), ("curl-auth-user", "e.md", 1), ("generic-api-key", "Podfile.lock", 2), ("generic-api-key", "env.yaml", 2), ("generic-api-key", "q.sql", 2)]
-    assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.py", 1)]  # a checksum that is a key elsewhere stays one
-    assert {real, other} <= secrets
+    assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.py", 1), ("generic-api-key", "q.ts", 1)]  # what is also used as a key, elsewhere or in the same file, stays one
+    assert {real, other, used} <= secrets
 
 def test_deepsecrets_works_where_unix_sockets_are_not_allowed(monkeypatch, tmp_path):
     (tmp_path / "bin").mkdir()

@@ -96,11 +96,15 @@ def made_up(secret, choices):
     return not re.search(r"\d", secret) and len(words) > 1 and sum(map(len, words)) / len(words) >= 4
 
 def harmless(secret, file, text):
-    """Whether a file shows that a match in it is no key: a checksum in CocoaPods' lock file, the version and build of a Conda package
+    """Whether the lines of a match show that it is no key: a checksum in CocoaPods' lock file, the version and build of a Conda package
     (2.6.0=pyhd8ed1ab_0), or a name that a database tool made up for a table ("3f2a…"."id" AS "3f2a…_id")."""
     it = re.escape(secret)
     return bool(re.search(r"(^|/)(Podfile|Manifest)\.lock$", file) and re.fullmatch(r"[0-9a-f]{40}", secret) and re.search(rf"(?m)^ *[^\s:]+: {it}", text)
                 or re.fullmatch(r"\d+[a-z]?(\.\w+)*=[\w.]*_\d+", secret) or re.search(rf"""(["`]){it}\1\.\1\w+\1 AS """, text, re.I))
+
+def lines_of(folder, hit):
+    """The whole lines that a match is on. DeepSecrets counts them in the latest version."""
+    return "\n".join(git(folder, "show", f"{'HEAD' if 'Sure' in hit else hit['Commit']}:{hit['File']}").split("\n")[hit["StartLine"] - 1:hit["EndLine"]])
 
 def in_tests(file):
     """Whether a file is a test, an example or documentation, going by its path."""
@@ -133,7 +137,7 @@ def key_matches(folder, config, choices, more=()):
     for secret, hits in by_text.items():
         best = min(hits, key=lambda x: ("Sure" in x, x["RuleID"] in broad, x["Date"]))
         rule, deep = best["RuleID"], "Sure" in best
-        random, places, tokens, ends, fine = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], defaultdict(list), "", []
+        random, places, tokens, ends = max(x["Entropy"] for x in hits if x["RuleID"] == rule), [], defaultdict(list), ""
         for f in sorted({x["File"] for x in hits}):
             first = min((x for x in hits if x["File"] == f), key=lambda x: ("Sure" in x, x["Date"], x["StartLine"]))  # the commit that brought it in
             if "Sure" in first:  # only DeepSecrets has it here, and it reads the latest version
@@ -142,7 +146,6 @@ def key_matches(folder, config, choices, more=()):
                 continue
             then = git(folder, "show", f"{first['Commit']}:{f}").splitlines()
             block = then[first["StartLine"] - 1:first["EndLine"]]
-            fine.append(harmless(secret, f, "\n".join(then)))
             token = max(parts(secret), key=len, default=secret)
             if token not in "\n".join(block):  # Gitleaks also reads encoded text, where the key isn't written as such
                 token = max(RUN.findall("\n".join(block)), key=len, default="")
@@ -161,7 +164,7 @@ def key_matches(folder, config, choices, more=()):
                     p["branches"] = branches.get(p["file"], [])
         sure = max((x["Sure"] for x in hits if "Sure" in x), default=0) >= choices.get("sure_enough", 5)
         value = secret.strip("\"':").rpartition(":")[2]  # in user:password, only the password says whether it is a real one
-        weak = not sure and (deep or placeholder(value, choices) or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(fine))) or bool(ends and ends < today)
+        weak = not sure and (deep or placeholder(value, choices) or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(harmless(secret, x["File"], lines_of(folder, x)) for x in hits))) or bool(ends and ends < today)
         for p in places:
             p["code"] = shown(p["code"], not weak, secret)
         row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "tool": "DeepSecrets" if deep else "Gitleaks", "says": best.get("Says", ""), "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}
