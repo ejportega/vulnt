@@ -462,6 +462,14 @@ def test_deepsecrets_places_are_kept_but_never_the_keys(repo, monkeypatch, tmp_p
     commit(b__py="y = 2\n"); look()
     assert len(ran) == 2
 
+def test_deepsecrets_matches_in_files_that_are_not_text_are_left_out(repo, monkeypatch, tmp_path):
+    folder, _, commit = repo
+    (folder / "rain.m4a").write_bytes(b"\0\1\2\nx://a:hunter-77@b\n")
+    commit(a__py='password = "hunter-77"\n')
+    what = "Secret in code: Password in URL"
+    look, _ = sure_of(folder, monkeypatch, tmp_path, ["rain.m4a", 2, 7, 2, 16, 9, what], ["a.py", 1, 13, 1, 22, 9, what])
+    assert [(h["File"], h["Secret"]) for h in look()] == [("a.py", "hunter-77")]
+
 @needs_gitleaks
 def test_deepsecrets_adds_passwords_and_does_not_repeat_keys(repo, monkeypatch, tmp_path):
     folder, rules, commit = repo
