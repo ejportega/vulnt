@@ -526,9 +526,9 @@ def write(folder, **files):
 def test_rules_for_the_hooks_of_coding_agents_leave_other_scripts_alone(repo, monkeypatch, tmp_path):
     folder, rules, commit = repo
     hook = lambda command: json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}, "permissions": {"allow": ["Bash(./deploy.sh)"]}})
-    write(folder, **{".claude/settings.json": hook('"$CLAUDE_PROJECT_DIR"/scripts/format.sh'), "web/.cursor/hooks.json": hook("tools/cursor.py"), "plugin/hooks/hooks.json": hook("plugin.sh"), "old/.claude/settings.json": "{", "new/.claude/settings.json": "[]", "a/.claude/settings.local.json": "{}",
-                     "b/.claude/settings.local.json": hook("local.sh"), "c/.claude/settings.json": "[" * 200_000, "d/.claude/settings.json": hook("gone.sh")})
-    hooks, others = [".claude/hooks/check.sh", "web/.cursor/a.sh", "scripts/format.sh", "tools/cursor.py", "plugin/plugin.sh", "local.sh"], ["deploy.sh", "gone.sh", "conftest.py", "my.claude/b.sh"]
+    write(folder, **{".claude/settings.json": hook('"$CLAUDE_PROJECT_DIR"/scripts/format.sh'), "web/.cursor/hooks.json": hook("tools/cursor.py"), "plugin/hooks/hooks.json": hook("plugin.sh"), "more/.claude-plugin/plugin.json": hook("inline.sh"), "old/.claude/settings.json": "{", "new/.claude/settings.json": "[]", "a/.claude/settings.local.json": "{}",
+                     "b/.claude/settings.local.json": "\ufeff" + hook("local.sh"), "c/.claude/settings.json": "[" * 200_000, "d/.claude/settings.json": hook("gone.sh"), "my.claude/settings.json": hook("conftest.py")})
+    hooks, others = [".claude/hooks/check.sh", "web/.cursor/a.sh", "scripts/format.sh", "tools/cursor.py", "plugin/plugin.sh", "more/inline.sh", "local.sh"], ["deploy.sh", "gone.sh", "conftest.py", "my.claude/b.sh"]
     write(folder, **{f: "eval $1\n" for f in hooks + others})
     subprocess.run(["git", "-C", folder, "add", "-f", "."], check=True)  # your own Git settings may leave out settings.local.json
     commit(x="1")
@@ -560,8 +560,8 @@ def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
     real, other, used = random_text(2, string.ascii_letters + string.digits, 24), HASH[::-1], HASH[20:] + HASH[:20]
     curl = "curl {} https://api.example.com/v1\n"
     write(folder, **{"Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {HASH}\n  DemoToken: {other}\n", "env.yaml": "dependencies:\n  - google-auth=2.6.0=pyhd8ed1ab_0\n", "q.sql": f'SELECT\n  "users"."oauthId" AS "users_oauthId",\n  "{HASH[1:]}a"."name" AS "{HASH[1:]}a_name"\n',
-                     "a.md": curl.format('-H "Authorization: Bearer YOUR_API_KEY_HERE"'), "b.md": curl.format('-u "admin:YOUR_PASSWORD_HERE"'), "c.md": curl.format(f'-H "Authorization: Bearer {real}"'), "d.md": curl.format('-u "me@example.com:hR7kq2ZpWm9"'), "e.md": curl.format('-u "YOUR_TOKEN_HERE:"'), "config.py": f'api_token = "{other}"\n',
-                     "q.ts": f'const q = `SELECT "{used}"."oauthId" AS "{used}_oauthId", "{used}"."name" AS "{used}_name"`\n\nconst api_key = "{used}"\n'})
+                     "a.md": curl.format('-H "Authorization: Bearer YOUR_API_KEY_HERE"'), "b.md": curl.format('-u "admin:YOUR_PASSWORD_HERE"'), "c.md": curl.format(f'-H "Authorization: Bearer {real}"'), "d.md": curl.format('-u "me@example.com:hR7kq2ZpWm9"'), "e.md": curl.format('-u "YOUR_TOKEN_HERE:"'), "config.yaml": f"api_token: {other}\n",
+                     "q.ts": f'// all users\nconst q = `SELECT "{used}"."oauthId" AS "{used}_oauthId", "{used}"."name" AS "{used}_name"`\nconst api_key = "{used}"\n'})
     commit(x="1")
     (folder / "q.sql").unlink()  # it is still in the history
     commit(x="2")
@@ -569,7 +569,7 @@ def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
     rows, secrets = keys.key_matches(str(folder), keys.wider(str(rules), str(rules) + ".wide", CHOICES), CHOICES, [unsure])
     found = lambda kind: sorted((r["rule"], p["file"], p["line"]) for r in rows if r["kind"] == kind for p in r["places"])
     assert found("Unlikely key") == [("curl-auth-header", "a.md", 1), ("curl-auth-user", "b.md", 1), ("curl-auth-user", "e.md", 1), ("generic-api-key", "Podfile.lock", 2), ("generic-api-key", "env.yaml", 2), ("generic-api-key", "q.sql", 2)]
-    assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.py", 1), ("generic-api-key", "q.ts", 1)]  # what is also used as a key, elsewhere or in the same file, stays one
+    assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.yaml", 1), ("generic-api-key", "q.ts", 2)]  # what is also used as a key, elsewhere or in the same file, stays one
     assert {real, other, used} <= secrets
 
 def test_deepsecrets_works_where_unix_sockets_are_not_allowed(monkeypatch, tmp_path):

@@ -104,14 +104,14 @@ def by_repo(report, group):
             found[r]["scanned"].append(f)
     return found
 
-SETTINGS = re.compile(r"(^|/)(\.claude/settings(\.local)?|\.cursor/hooks|hooks/hooks)\.json$")  # where Claude Code, Cursor and their plugins list hooks
+SETTINGS = re.compile(r"(^|/)(\.claude/settings(\.local)?|\.cursor/hooks|hooks/hooks|\.claude-plugin/plugin)\.json$")  # where Claude Code, Cursor and their plugins list hooks
 
 def agent_hooks(folder):
     """The files that a coding agent may run as hooks: those in its own folder, and those that its settings name."""
     files, named = files_in(folder), ""
     for f in filter(SETTINGS.search, files):
         try:
-            with open(f"{folder}/{f}", errors="replace") as x:
+            with open(f"{folder}/{f}", encoding="utf-8-sig", errors="replace") as x:
                 named += json.dumps(json.load(x)["hooks"], ensure_ascii=False)
         except (OSError, ValueError, LookupError, TypeError, RecursionError):
             pass  # an agent finds no hooks in it either
