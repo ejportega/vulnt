@@ -1,6 +1,6 @@
 """Finds leaked passwords and keys with DeepSecrets, in the latest version of each repo. It goes by the names of variables, so it finds
 short passwords that Gitleaks has no pattern for. It doesn't read the history: Gitleaks does that."""
-import collections, json, math, os, re, subprocess, sys, tempfile
+import collections, json, math, os, re, signal, subprocess, sys, tempfile
 from .repos import PLAIN, blame, git
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -20,15 +20,24 @@ def install(say, home=HOME, wanted=f"{ROOT}/requirements-keys.txt"):
     with open(done, "w") as f:
         f.write(want)
 
+PLAIN_TEXT = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "1000", "LINES": "100"}  # without colours, and each message on one line
+
+def reason(p):
+    """Why it failed: its own words, or else the last error. Python can print warnings after that."""
+    if p.returncode < 0:
+        return f"stopped by {signal.Signals(-p.returncode).name}"
+    said = re.findall(r"(?m)^\[!\] (.+)", p.stdout) or re.findall(r"(?m)^[\w.]*(?:Error|Exception)\b.*", p.stderr) or (p.stderr or p.stdout).strip().splitlines()
+    return said[-1] if said else ""
+
 def run(folder):
     """What DeepSecrets says about a folder: [[file, line, column, last line, last column, how sure it is (0 to 10), what it is]]. Its report hides
     only half of each key, so only this user can open it, and it is deleted straight away."""
     with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run([f"{HOME}/bin/deepsecrets", "--target-dir", os.path.abspath(folder), "--outformat", "sarif", "--outfile", f"{tmp}/found.json", "--process-count", "1", "--ci",
                             "--multiprocessing-context", "spawn"],  # its own choice, forkserver, needs a Unix socket, which some computers don't allow
-                           cwd=tmp, env=PLAIN, capture_output=True, text=True, timeout=1800)
+                           cwd=tmp, env=PLAIN | PLAIN_TEXT, capture_output=True, text=True, timeout=1800)
         if p.returncode or not os.path.exists(f"{tmp}/found.json"):
-            raise OSError((p.stderr or p.stdout).strip()[-300:])
+            raise OSError(reason(p))
         with open(f"{tmp}/found.json") as f:
             results = json.load(f)["runs"][0]["results"]
     found = []

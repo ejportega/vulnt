@@ -1,5 +1,5 @@
 """Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
-import datetime, json, os, random, shutil, string, subprocess, tomllib
+import base64, datetime, json, os, random, shutil, string, subprocess, tomllib
 import pytest
 from scanner import __main__ as command, code, compare, cves, deep, keys, report, repos as github, scan, setup, tree, updates
 
@@ -216,6 +216,18 @@ def test_changes():
     assert compare.changes(None, now) == []
     assert [(c["change"], c["what"]) for c in compare.changes(before, now)] == [("New", "key"), ("New", "vulnerability")]
     assert compare.changes(now, results(repos=[], matches=[], cves=[])) == [{"change": "Gone", "what": "repo", "repo": "demo", "text": "demo"}]
+    assert compare.changes(results(repos=[], matches=[], cves=[]), now) == [{"change": "New", "what": "repo", "repo": "demo", "text": "demo"}]
+
+def test_code_that_is_still_listed_is_not_new_or_gone():
+    def scan_of(**found):  # id: its files
+        finding = results()["matches"][0] | {"kind": "Code", "rule": "xss"}
+        return results(matches=[finding | {"id": i, "file": files[0]} for i, files in found.items()], places=[{"match_id": i, "file": f} for i, files in found.items() for f in files])
+    said = lambda a, b: [(c["change"], c["text"]) for c in compare.changes(a, b)]
+    two, one, later = scan_of(a=["a.py"], h=["h.js"]), scan_of(a=["a.py", "h.js"]), scan_of(h=["h.js", "z.js"])
+    assert said(two, one) == [] and said(one, later) == [("Gone", "xss in a.py")] and said(later, one) == [("New", "xss in a.py")]
+    key = lambda i, **more: results(matches=[results()["matches"][0] | {"id": i} | more], places=[{"match_id": i, "file": "a.py"}])
+    assert said(key("k1"), key("k2")) == [("New", "github-pat in a.py"), ("Gone", "github-pat in a.py")]  # one file can hold several keys
+    assert said(key("k1", rule="xss"), scan_of(k1=["a.py"])) == [("New", "xss in a.py"), ("Gone", "xss in a.py")]
 
 def test_report():
     text = report.render(results(changes=[{"change": "Gone", "what": "repo", "repo": "old", "text": "old"}]))
@@ -525,18 +537,27 @@ def write(folder, **files):
 
 def test_rules_for_the_hooks_of_coding_agents_leave_other_scripts_alone(repo, monkeypatch, tmp_path):
     folder, rules, commit = repo
-    hook = lambda command: json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}, "permissions": {"allow": ["Bash(./deploy.sh)"]}})
-    write(folder, **{".claude/settings.json": hook('"$CLAUDE_PROJECT_DIR"/scripts/format.sh'), "web/.cursor/hooks.json": hook("tools/cursor.py"), "plugin/hooks/hooks.json": hook("plugin.sh"), "more/.claude-plugin/plugin.json": hook("inline.sh"), "old/.claude/settings.json": "{", "new/.claude/settings.json": "[]", "a/.claude/settings.local.json": "{}",
-                     "b/.claude/settings.local.json": "\ufeff" + hook("local.sh"), "c/.claude/settings.json": "[" * 200_000, "d/.claude/settings.json": hook("gone.sh"), "my.claude/settings.json": hook("conftest.py")})
-    hooks, others = [".claude/hooks/check.sh", "web/.cursor/a.sh", "scripts/format.sh", "tools/cursor.py", "plugin/plugin.sh", "more/inline.sh", "local.sh"], ["deploy.sh", "gone.sh", "conftest.py", "my.claude/b.sh"]
-    write(folder, **{f: "eval $1\n" for f in hooks + others})
-    subprocess.run(["git", "-C", folder, "add", "-f", "."], check=True)  # your own Git settings may leave out settings.local.json
+    hook = lambda *commands, **more: json.dumps({"hooks": {"Stop": [{"matcher": "matched.sh", "hooks": [{"type": "command", "command": c, **more} for c in commands]}]}, "permissions": {"allow": ["Bash(./deploy.sh)"]}})
+    lists = {".claude/settings.json": hook('"$CLAUDE_PROJECT_DIR"/scripts/format.sh --all', "prüfen.sh", "we(ird.sh"), "web/.cursor/hooks.json": json.dumps({"hooks": {"stop": [{"command": "tools/cursor.py"}]}}),
+             "a/.claude-plugin/plugin.json": json.dumps({"hooks": "./config/any.json"}), "a/config/any.json": "\ufeff" + hook("plugin.sh"), "market.JSON": json.dumps({"plugins": [{"hooks": {"Stop": [{"hooks": [{"command": "node", "args": ["x/market.sh"]}]}]}}]}),
+             "b/settings.jsonc": '// readme.sh\n{"hooks": {"stop": [{"command": "comment.sh"}]}}', "deep.json": '{"hooks": "deep.sh", "x": ' + "[" * 200_000, "skills/x/SKILL.md": "---\nname: x\nhooks:\n  Stop:\n    - hooks:\n        - command: ./skill.sh\n---\nRun `readme.sh`\n",
+             "README.md": "Run\nhooks: readme.sh\n---\n", "b.md": "---\nname: readme.sh\n---\nhooks: readme.sh\n", "package.json": json.dumps({"husky": {"hooks": {"pre-push": "./deploy.sh"}}, "command": "deploy.sh"}), "bad.json": "deploy.sh", "odd.json": json.dumps({"hooks": [{"command": 5}, {"command": None}, "deploy.sh"]}), "note.txt": hook("deploy.sh"), "gone.json": hook("gone.sh")}
+    hooks = [".claude/hooks/check.sh", "web/.cursor/a.sh", "scripts/format.sh", "prüfen.sh", "we(ird.sh", "tools/cursor.py", "a/plugin.sh", "market.sh", "comment.sh", "deep.sh", "skill.sh"]
+    others = ["deploy.sh", "readme.sh", "matched.sh", "gone.sh", "conftest.py", "my.claude/b.sh", "scripts/mat.sh", "all", "tools/cursor"]
+    write(folder, **lists, **{f: "eval $1\n" for f in hooks + others + ["gradlew"]})
+    subprocess.run(["git", "-C", folder, "add", "-f", "."], check=True)  # your own Git settings may leave out .claude
     commit(x="1")
-    (folder / "d/.claude/settings.json").unlink()
-    found = [{"path": f"demo/{f}", "check_id": f"tmp.ai.{rule}", "start": {"line": 1}, "end": {"line": 1}} for f in hooks + others for rule in ("hooks-eval", "eval")]
+    (folder / "gone.json").unlink()
+    found = [{"path": f"demo/{f}", "check_id": f"tmp.ai.{rule}", "start": {"line": 1}, "end": {"line": 1}} for f in hooks + others + ["gradlew"] for rule in ("hooks-eval", "hooksmith")]
     monkeypatch.setattr(code, "semgrep", lambda *a: ({"results": found, "errors": []}, ""))
-    spots, _ = code.semgrep_matches(str(tmp_path), ["demo"], str(rules), {"ai.hooks-eval", "ai.eval"}, str(tmp_path), {"skip_files": []}, pytest.fail, pytest.fail)
-    assert spots == {("demo", "ai.hooks-eval"): {(f, 1) for f in hooks}, ("demo", "ai.eval"): {(f, 1) for f in hooks + others}}
+    said = []
+    look = lambda: code.semgrep_matches(str(tmp_path), ["demo"], str(rules), {"ai.hooks-eval", "ai.hooksmith"}, str(tmp_path), {"skip_files": ["gradlew"]}, said.append, pytest.fail)[0]
+    assert look() == {("demo", "ai.hooks-eval"): {(f, 1) for f in hooks}, ("demo", "ai.hooksmith"): {(f, 1) for f in hooks + others}}
+    assert said == ["Semgrep's rules for the hooks of Claude Code and Cursor also matched 9 files that no hook names, for example demo/all. Those matches were left out"]
+    monkeypatch.setattr(code, "files_in", pytest.fail)  # nothing else is read when no other file has such a match
+    found[:] = [x for x in found if x["check_id"].endswith("hooksmith") or x["path"].endswith("check.sh")]
+    rules.write_text("new")
+    assert look()["demo", "ai.hooks-eval"] == {(hooks[0], 1)}
 
 def test_python_tests_are_not_checked_for_risky_code(repo):
     folder, _, _ = repo
@@ -572,16 +593,49 @@ def test_checksums_builds_table_names_and_placeholders_are_unlikely_keys(repo):
     assert found("Key") == [("curl-auth-header", "c.md", 1), ("curl-auth-user", "d.md", 1), ("generic-api-key", "Podfile.lock", 3), ("generic-api-key", "config.yaml", 1), ("generic-api-key", "q.ts", 2)]  # what is also used as a key, elsewhere or in the same file, stays one
     assert {real, other, used} <= secrets
 
-def test_deepsecrets_works_where_unix_sockets_are_not_allowed(monkeypatch, tmp_path):
+def test_a_key_on_the_edge_is_likely(repo, monkeypatch):
+    folder, rules, commit = repo
+    noon = datetime.datetime.combine(datetime.date.today(), datetime.time(12), datetime.timezone.utc)
+    jwt = lambda day: "eyJhbGciOiJIUzI1NiJ9." + base64.urlsafe_b64encode(json.dumps({"exp": (noon + datetime.timedelta(day)).timestamp()}).encode()).decode().strip("=") + ".c2ln"
+    found = [("generic-api-key", "a7c3e9f1" * 4, 3.0), ("generic-api-key", "a7c3e9f2" * 4, 2.99), ("generic-api-key", "kq7Zp2Wm9xTb", 3.5), ("jwt", jwt(0), 5), ("jwt", jwt(-1), 5)]
+    commit(a__py="".join(f'k = "{secret}"\n' for _, secret, _ in found))
+    monkeypatch.setattr(keys, "gitleaks", lambda *a: [{"RuleID": rule, "Secret": secret, "File": "a.py", "StartLine": n, "EndLine": n, "Commit": "HEAD", "Date": "2026-01-01", "Entropy": random} for n, (rule, secret, random) in enumerate(found, 1)])
+    assert [(r["kind"], r["places"][0]["line"]) for r in keys.key_matches(str(folder), str(rules), CHOICES)[0]] == [("Key", 1), ("Key", 3), ("Key", 4), ("Unlikely key", 5)]
+
+@needs_gitleaks
+def test_a_file_with_a_solved_conflict_keeps_its_name(repo):
+    folder, rules, commit = repo
+    git = lambda *a: subprocess.run(["git", "-C", folder, "-c", "user.name=T", "-c", "user.email=t@example.com", *a], capture_output=True)
+    lock = lambda one, two: write(folder, **{"ios/Podfile.lock": f"SPEC CHECKSUMS:\n  DemoAuth: {one}\n", "b/a.yaml": f"api_token: {two}\n"}) or commit(x=one)
+    lock("a" * 40, 1); git("checkout", "-qb", "side"); lock("b" * 40, 2); git("checkout", "-q", "-"); lock("c" * 40, 3); git("merge", "side")
+    write(folder, **{"b/b.yaml": f"api_token: {HASH[20:] + HASH[:20]}\n"})
+    lock(HASH, HASH[::-1])
+    (folder / "b/b.yaml").unlink(); commit(x="1")
+    rows, _ = keys.key_matches(str(folder), str(rules), CHOICES)
+    assert sorted((r["kind"], p["file"], p["line"], p["latest"]) for r in rows for p in r["places"]) == [("Key", "b/a.yaml", 1, True), ("Key", "b/b.yaml", 1, False), ("Unlikely key", "ios/Podfile.lock", 2, True)]
+
+def test_deepsecrets_works_where_unix_sockets_are_not_allowed_and_says_why_it_failed(monkeypatch, tmp_path):
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "deepsecrets").write_text("""#!/bin/sh
+    def fake(then):
+        (tmp_path / "bin" / "deepsecrets").write_text(f"""#!/bin/sh
 case "$*" in *"--multiprocessing-context spawn"*) ;; *) echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1 ;; esac
 while [ "$1" != --outfile ]; do shift; done
-echo '{"runs": [{"results": []}]}' > "$2"
+echo "[*] Looking for files"
+{then}
 """)
-    (tmp_path / "bin" / "deepsecrets").chmod(0o700)
+        (tmp_path / "bin" / "deepsecrets").chmod(0o700)
+        return deep.run(str(tmp_path))
     monkeypatch.setattr(deep, "HOME", str(tmp_path))
-    assert deep.run(str(tmp_path)) == []
+    monkeypatch.setitem(deep.PLAIN, "COLUMNS", "80")
+    assert fake("""echo '{"runs": [{"results": []}]}' > "$2\"""") == []
+    warned = 'printf "/lib/tracker.py:400: UserWarning: ResourceError: 1 leaked\n  warnings.warn(" >&2; '
+    for then, why in (("echo '[!] Scan stopped: OSError: No space'; echo 'ValueError: x' >&2; exit 1", "Scan stopped: OSError: No space"), ('echo "[!] $NO_COLOR $TERM $COLUMNS $LINES"; exit 1', "1 dumb 1000 100"),
+                      (f"printf '  raise ValueError: x\nssl.SSLError: bad\nqueue.Full: y\n' >&2; {warned} exit 1", "ssl.SSLError: bad"), (f"echo 'Exception: x' >&2; {warned} kill -9 $$", "stopped by SIGKILL"),
+                      ("printf 'Exception: x\nodd\n' >&2; exit 1", "Exception: x"), ("printf 'odd\nkind\n' >&2; exit 1", "kind"), ("exit 1", "[*] Looking for files"), ("exit 0", "[*] Looking for files")):
+        with pytest.raises(OSError) as e:
+            fake(then)
+        assert str(e.value) == why
+    assert deep.reason(subprocess.CompletedProcess([], 1, "", "")) == ""
 
 def test_a_scan_says_why_deepsecrets_failed_and_lists_a_finding_of_two_tools_once(repo, monkeypatch, tmp_path):
     folder, _, commit = repo

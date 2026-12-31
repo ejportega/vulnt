@@ -64,7 +64,11 @@ def gitleaks(folder, config):
         out = f"{tmp}/found.json"
         subprocess.run(["gitleaks", "git", "--config", config, "--no-banner", "--exit-code", "0", "--log-level", "error", "--max-target-megabytes", "5", "--ignore-gitleaks-allow", "--log-opts", HISTORY,
                         "--report-format", "json", "--report-path", out, f"{os.path.abspath(folder)}/.git"], check=True, capture_output=True, timeout=1800, cwd=tmp, env=PLAIN)
-        return json.load(open(out)) or []
+        found = json.load(open(out)) or []
+    for x in found:
+        if x["File"].startswith("b/") and not git(folder, "ls-tree", x["Commit"], "--", x["File"]):  # after a conflict, it takes Git's "b/" for a part of the path
+            x["File"] = x["File"].removeprefix("b/")
+    return found
 
 def rule_texts(config):
     """What each Gitleaks rule looks for, in its makers' words."""
