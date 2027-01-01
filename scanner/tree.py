@@ -2,7 +2,8 @@
 import collections, glob, json, os, re, tomllib
 import yaml
 
-LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+class LOADER(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
+    yaml_implicit_resolvers = {}  # keeps every value as text, because YAML 1.1 reads the package names no, on, off and yes as true or false
 
 def bun(path):
     d = json.loads(re.sub(r",(\s*[}\]])", r"\1", open(path).read()))

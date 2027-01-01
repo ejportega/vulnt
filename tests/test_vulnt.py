@@ -395,6 +395,15 @@ def test_ways_in_for_yarn_and_pnpm(tmp_path):
     (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      a: {specifier: ^1.0.0, version: 1.0.0}\n    devDependencies:\n      t: {specifier: ^2.0.0, version: 2.0.0(a@1.0.0)}\nsnapshots:\n  a@1.0.0: {}\n  t@2.0.0(a@1.0.0):\n    dependencies:\n      '@s/b': 1.1.0\n  '@s/b@1.1.0': {}\n")
     assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == wanted
 
+@pytest.mark.parametrize("name", ["no", "on", "off", "yes"])
+def test_lock_files_with_a_package_that_yaml_reads_as_true_or_false(tmp_path, name):
+    wanted = {(name, "0.0.1"): ([name], False, []), ("both", "1.0.0"): ([name, "both"], False, [])}
+    (tmp_path / "pnpm-lock.yaml").write_text(f"importers:\n  .:\n    dependencies:\n      {name}: {{specifier: 0.0.1, version: 0.0.1}}\n    devDependencies:\n      both: {{specifier: 1.0.0, version: 1.0.0}}\nsnapshots:\n  both@1.0.0: {{}}\n  {name}@0.0.1:\n    dependencies:\n      both: 1.0.0\n")
+    assert tree.ways_in(str(tmp_path / "pnpm-lock.yaml")) == wanted
+    (tmp_path / "package.json").write_text('{"dependencies": {"top": "1.0.0"}, "devDependencies": {"both": "1.0.0"}}')
+    (tmp_path / "yarn.lock").write_text(f'__metadata:\n  version: 8\n\n"both@npm:1.0.0":\n  version: 1.0.0\n\n"{name}@npm:0.0.1":\n  version: 0.0.1\n  dependencies:\n    both: "npm:1.0.0"\n\n"top@npm:1.0.0":\n  version: 1.0.0\n  dependencies:\n    {name}: "npm:0.0.1"\n')
+    assert tree.ways_in(str(tmp_path / "yarn.lock")) == {("top", "1.0.0"): (["top"], False, []), (name, "0.0.1"): (["top", name], False, []), ("both", "1.0.0"): (["top", name, "both"], False, [])}
+
 # What pnpm 11 writes when a project pins its version: first a document with pnpm itself and its plugins, then the packages of each workspace
 PNPM_ITSELF = """---
 lockfileVersion: '9.0'
