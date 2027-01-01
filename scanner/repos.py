@@ -1,5 +1,5 @@
 """Finds your repos on GitHub, keeps full copies of them up to date, and reads their files and history."""
-import datetime, json, os, re, shutil, subprocess, sys, time, urllib.request
+import datetime, http.client, json, os, re, shutil, subprocess, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
@@ -150,7 +150,7 @@ def fetch_exploited(work, warn):
             ids = sorted(v["cveID"] for v in json.load(r)["vulnerabilities"])
         with open(path, "w") as f:
             json.dump(ids, f)
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, http.client.HTTPException):  # the last one: the download was cut off
         if not os.path.exists(path):
             warn("CISA's list of exploited vulnerabilities could not be downloaded, so the report can't say which ones attackers use")
             return set()

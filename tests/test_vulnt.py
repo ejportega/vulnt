@@ -1,5 +1,5 @@
 """Run: .venv/bin/python -m pip install pytest && .venv/bin/python -m pytest -q    (the key tests need gitleaks)"""
-import datetime, json, os, random, shutil, string, subprocess, tomllib
+import datetime, http.client, io, json, os, random, shutil, string, subprocess, tomllib
 import pytest
 from scanner import __main__ as command, code, compare, cves, deep, keys, report, repos as github, scan, setup, tree, updates
 
@@ -370,6 +370,18 @@ def test_exploited_and_development():
     assert hole["exploited"] and cves.malicious_or_bad(hole, 9.0)
     result = osv(); result["packages"][0]["dependency_groups"] = ["dev"]
     assert holes_of(result)[0]["development"] and not holes_of(osv())[0]["development"]
+
+def test_a_cut_off_list_of_exploited_vulnerabilities(monkeypatch, tmp_path):
+    class CutOff(io.BytesIO):
+        def read(self, *a):
+            raise http.client.IncompleteRead(b'{"vulnerabilities": [')
+    monkeypatch.setattr(github.urllib.request, "urlopen", lambda *a, **k: CutOff())
+    warnings = []
+    assert github.fetch_exploited(str(tmp_path), warnings.append) == set()
+    assert len(warnings) == 1 and "can't say which ones attackers use" in warnings[0]
+    (tmp_path / "exploited.json").write_text('["CVE-2026-0001"]')
+    assert github.fetch_exploited(str(tmp_path), warnings.append) == {"CVE-2026-0001"}
+    assert len(warnings) == 2 and "the last copy was used" in warnings[1]
 
 def test_withdrawn_vulnerabilities_are_left_out():
     result = osv(); result["packages"][0]["vulnerabilities"][0]["withdrawn"] = "2026-01-01T00:00:00Z"
