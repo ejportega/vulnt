@@ -185,10 +185,8 @@ def scan(root, choices, say, target=""):
         for (r, rule, tool, _), found in zip(risky, pool.map(lambda x: code.places(home, x[0], x[3]), risky)):
             add(r, "Code", tool, rule, found, random=None, expires="")
         listed, broken, no_list = osv.result()
-    read = cves.by_file(listed, trial, exploited)
+    read, kinds = cves.by_file(listed, trial, exploited), cves.kinds(listed, trial)
     shutil.rmtree(trial)
-    if no_list:
-        warnings.append(f"OSV.dev's vulnerability list for {', '.join(no_list)} could not be loaded, so packages of that kind were not checked")
 
     packages, found = {}, {}
     for (r, version), at in versions.items():
@@ -196,6 +194,8 @@ def scan(root, choices, say, target=""):
         found[(r, version)] = {k: h for k, h in holes.items() if not accepted.has(r, h["ids"], h["files"])} if accepted.rules else holes
         if version == "now":
             packages[r] = some
+            if lost := sorted({k for place in at.values() for k in kinds.get(place, ())} & set(no_list)):
+                failed(r, f"OSV.dev's vulnerability list for {', '.join(lost)} could not be loaded, so its packages of that kind weren't checked")
             for f, place in at.items():
                 if (why := next((w for b, w in broken.items() if b.endswith(f"/trial/{place}")), None)):
                     failed(r, f"OSV-Scanner could not read {f}, so its packages weren't checked ({why})")
@@ -209,7 +209,7 @@ def scan(root, choices, say, target=""):
     if accepted.rules:  # an update's text can name one again
         now = {r: [h for h in now[r] if h["files"] or not accepted.has(r, h["ids"], [])] for r in now}
     holes = [{"repo": r, "visibility": repos[r]["visibility"], "active": active[r], **h} for r in repos for h in now[r]]
-    holes.sort(key=lambda h: (not h["active"], not h["cve"].startswith("MAL-"), not h["exploited"], h["development"], -(h["score"] or 0), h["repo"].lower(), h["package"], h["cve"]))
+    holes.sort(key=lambda h: (not h["active"], not h["cve"].startswith("MAL-"), not h["exploited"], h["development"], -cves.weight(h), h["repo"].lower(), h["package"], h["cve"]))
     matches.sort(key=lambda m: (["Key", "Code", "Unlikely key"].index(m["kind"]), m["test"], -code.ORDER.index(m["level"]) if m["level"] else 0, m["visibility"] != "Public", -m["places"], m["repo"], m["rule"], m["file"]))
 
     rows, commits, counts = [], each(lambda r: int(github.git(folder(r), "rev-list", "--all", "--count") or 0), repos), collections.Counter()
@@ -220,7 +220,7 @@ def scan(root, choices, say, target=""):
         rows.append({**{k: v for k, v in m.items() if k != "from"}, "active": active[r], "last": last[r], "commits": commits[r], "files": len(files[r]), "packages": len(packages.get(r, ())),
                      "keys": count("Key"), "code": count("Code"), "unlikely": count("Unlikely key"), "cves": len(now[r]),
                      **{f"cves_{l.lower()}": sum(h["severity"] == l for h in now[r]) for l in cves.LEVELS},
-                     "renovate": state[r][0], "renovate_link": state[r][1], **setup.read(home, r, files[r], state[r][0], packages.get(r)), "loose": sorted({n for place in versions.get((r, "now"), {}).values() for n in shelf.loose.get(place, [])}),
+                     "renovate": state[r][0], "renovate_link": state[r][1], **setup.read(home, r, files[r], state[r][0], packages.get(r)), "loose": sorted({n for place in versions.get((r, "now"), {}).values() for n in shelf.loose.get(place, [])}), "inherited": cves.inherited(versions.get((r, "now"), {}), read),
                      "pulls": sum(p["repo"] == r and p["status"] in ("Open", "Setup") for p in pulls)})
     if one and rows[0]["setup_alerts"] == "no" and setup.shares_config(folder(rows[0]["repo"]), files[rows[0]["repo"]]):
         rows[0]["setup_alerts"] = "unknown"  # the shared config is in a repo that this scan doesn't read
@@ -229,7 +229,7 @@ def scan(root, choices, say, target=""):
     warnings += [f"{r}: {why}" for r, whys in sorted(incomplete.items()) for why in whys]
     summary = {"owner": owner, "target": f"./{owner}" if here else f"{owner}/{next(iter(repos))}" if one else target and owner, "date": datetime.datetime.now().astimezone().isoformat(timespec="seconds"), "seconds": 0, "repos": len(rows), "active": total("active"), "files": total("files"), "commits": total("commits"), "packages": total("packages"),
                "keys": total("keys"), "code": total("code"), **{f"code_{l.lower()}": sum(m["places"] for m in matches if m["kind"] == "Code" and m["level"] == l) for l in code.ORDER}, "code_not_read": code.not_read({r: files[r] for r in ready}, scanned, rules), "unlikely": total("unlikely"),
-               "cves": len(holes), "cves_active": sum(h["active"] for h in holes), "exploited": sum(h["active"] and h["exploited"] for h in holes), **{f"active_{l.lower()}": sum(h["active"] and h["severity"] == l for h in holes) for l in cves.LEVELS},
+               "cves": len(holes), "cves_active": sum(h["active"] for h in holes), "exploited": sum(h["active"] and h["exploited"] for h in holes), "exploited_known": bool(exploited), **{f"active_{l.lower()}": sum(h["active"] and h["severity"] == l for h in holes) for l in cves.LEVELS},
                "ready": sum(p["state"] == "Ready to merge" for p in pulls), "pulls": sum(p["status"] == "Open" for p in pulls), "setups": sum(p["status"] == "Setup" for p in pulls),
                "renovate_on": sum(r["renovate"] == "On" for r in rows), "semgrep_rules": len(rules), "rules_from": {n: github.git(f, "log", "-1", "--format=%h, %cs").strip() for n, f in (("semgrep-rules", semgrep_rules), ("eyalsec-rules", python_rules), ("gitleaks", os.path.dirname(os.path.dirname(gitleaks_rules))))},
                "cve_score": choices["summary"]["cve_score"], "active_days": choices["repos"]["active_days"], "accepted": accepted.rows(), "incomplete": incomplete, "updates_complete": whole, "warnings": warnings}

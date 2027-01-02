@@ -63,6 +63,10 @@ LEVELS = ("Critical", "High", "Medium", "Low", "Unknown")
 def words(score):
     return "" if score is None else "Critical" if score >= 9 else "High" if score >= 7 else "Medium" if score >= 4 else "Low"
 
+def weight(hole):
+    """A score to sort and choose by. An advisory can give a level without a score, and then the lowest score of that level counts."""
+    return hole["score"] if hole["score"] is not None else {"Critical": 9.0, "High": 7.0, "Medium": 4.0, "Low": 0.1}.get(hole["severity"], 0)
+
 def link(i):
     return f"https://nvd.nist.gov/vuln/detail/{i}" if i.startswith("CVE-") else f"https://github.com/advisories/{i}" if i.startswith("GHSA-") else f"https://osv.dev/vulnerability/{i}"
 
@@ -197,6 +201,15 @@ def by_file(results, folder, exploited=()):
         found[os.path.relpath(source["source"]["path"], folder)] = packages, holes
     return found
 
+def kinds(results, folder):
+    """{place on the shelf: the kinds of package in it, such as npm}"""
+    folder = os.path.realpath(folder)
+    return {os.path.relpath(s["source"]["path"], folder): {x["package"].get("ecosystem", "").split(":")[0] for x in s["packages"]} for s in results}
+
+def inherited(places, read):
+    """The packages in these pom.xml files without a version of their own. It comes from a parent or a list of versions that isn't in the repo."""
+    return sorted({name for f, place in places.items() if f.endswith("pom.xml") for name, version in read.get(place, ((), ()))[0] if not version or "${" in version})
+
 def gather(places, read):
     """({(name, version)}, {(package, version, id): hole}) for one version of a repo. places: {path: place on the shelf}"""
     packages, found = set(), {}
@@ -265,4 +278,4 @@ def add_described(row, body, holes):
             h["update"] = row["link"]
 
 def malicious_or_bad(hole, limit):
-    return hole.get("exploited", False) or hole["cve"].startswith("MAL-") or (hole["score"] or 0) >= limit
+    return hole.get("exploited", False) or hole["cve"].startswith("MAL-") or weight(hole) >= limit
