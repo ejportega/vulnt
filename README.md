@@ -149,9 +149,10 @@ So treat the package results as close to complete, and the others as a strong fi
 
 - A full scan covers the repos that your own account owns. Scan organizations and other people's repos by name.
 - It reads updates from Dependabot and from the Renovate app that Mend hosts on GitHub, not one you run yourself.
-- Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed.
+- Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed. A password written in Chinese, Japanese, Thai or another language without spaces is listed as an unlikely key, because translated texts look the same.
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
+- Semgrep's rules for the hooks of Claude Code and Cursor are used only on files in `.claude` and `.cursor`, and on scripts that a hook in the repo names, because they flag too much in other scripts. The report says how many files that leaves out.
 - `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked. So are packages in a `pom.xml` that take their version from a parent outside the repo, such as Spring Boot.
 - It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo. Some lock files don't tell, such as those of npm 6, or can't be read for this yet, such as pnpm's new v13 format. The report then names the file.
 - It names the workspaces for pnpm only. Those in a folder named `docs`, `tests`, `e2e` or `examples` count as development, unless a workspace that you ship from the same lock file uses them. So does a pnpm project with its own lock file in such a folder. If the package is also in a lock file that names no workspaces, that file is listed next to them. A package that pnpm installs from a Git commit is checked by that commit, not by its name and version, so it gets no chain and no workspaces.
