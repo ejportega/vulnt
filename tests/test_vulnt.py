@@ -304,8 +304,8 @@ def test_report_lists_the_app_apart_from_what_builds_and_hosts_it():
     data = results(matches=[finding | {"id": "a", "rule": "sql", "level": "High", "build": False}, finding | {"id": "b", "rule": "tls", "level": "Medium", "build": True, "places": 2}],
                    places=[results()["places"][0] | {"match_id": "a"}, *[results()["places"][0] | {"match_id": "b", "line": n} for n in (1, 2)]])
     text = report.render(data)
-    assert "  1 place with risky code: 1 high\n  2 places with risky build or cloud set-up: 2 medium\n" in text
-    app, rest = text.split("\nRISKY CODE\n")[1].split("\nRISKY BUILD AND CLOUD SET-UP\n")
+    assert "  1 place with risky code: 1 high\n  2 places with risky workflows or servers: 2 medium\n" in text
+    app, rest = text.split("\nRISKY CODE\n")[1].split("\nRISKY WORKFLOWS AND SERVERS\n")
     assert "\n  sql  [" in app and "  tls  [" not in app and "\n  tls  [" in rest and "  sql  [" not in rest
 
 def test_report():

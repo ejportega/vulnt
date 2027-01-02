@@ -12,7 +12,7 @@ SUMMARY
     storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability
     checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities
   0 places with risky code
-  1 place with risky build or cloud set-up: 1 high
+  1 place with risky workflows or servers: 1 high
 
   Read 812 files, 1,904 commits and 1,127 packages. 2 of 3 repos are active: a person committed in the last 365 days.
 
@@ -45,10 +45,11 @@ minified and very large files.
   None found.
 
 
-RISKY BUILD AND CLOUD SET-UP
-============================
-Found by Semgrep and zizmor in workflows, container files, Terraform and YAML files, most serious first. These
-are about how the repo is built and hosted.
+RISKY WORKFLOWS AND SERVERS
+===========================
+Workflows tell GitHub how to test and publish a repo. They are checked by zizmor and Semgrep. Server files
+describe what an app runs on: Dockerfiles, Terraform, Kubernetes and other YAML files. They are checked by
+Semgrep. Most serious first.
 
   run-shell-injection / template-injection  [Semgrep, zizmor, high]  1 place
   Using variable interpolation `${{...}}` with `github` context data in a `run:` step could allow an attacker
@@ -115,16 +116,16 @@ REPOS
 =====
   Active
 
-  Repo          Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Risky set-up  CVEs  Renovate
-  ------------  ----------  ----------  -----  -------  --------  ----  ----------  ------------  ----  --------
-  storefront    Private     2026-12-27    402    1,180       689     0           0             1     1  On
-  checkout-api  Private     2026-12-27    379      611       438     0           0             0     2  On
+  Repo          Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Workflows and servers  CVEs  Renovate
+  ------------  ----------  ----------  -----  -------  --------  ----  ----------  ---------------------  ----  --------
+  storefront    Private     2026-12-27    402    1,180       689     0           0                      1     1  On
+  checkout-api  Private     2026-12-27    379      611       438     0           0                      0     2  On
 
   Parked
 
-  Repo     Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Risky set-up  CVEs  Renovate
-  -------  ----------  ----------  -----  -------  --------  ----  ----------  ------------  ----  ----------
-  old-bot  Private     2021-03-02     31      113         0     1           0             0     0  Not set up
+  Repo     Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Workflows and servers  CVEs  Renovate
+  -------  ----------  ----------  -----  -------  --------  ----  ----------  ---------------------  ----  ----------
+  old-bot  Private     2021-03-02     31      113         0     1           0                      0     0  Not set up
 
 
 LANGUAGES

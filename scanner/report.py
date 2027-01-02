@@ -108,7 +108,7 @@ def render(d):
         if p["state"] == "Ready to merge" or p["fixes"] or p["security"]:
             say(f"    {p['repo']} #{p['number']}: {p['title']}" + (" [security]" if p["security"] else "") + (f", fixes {n(p['fixes'], 'vulnerability')}" if p["fixes"] else "") + ((" (no checks ran)" if p["checks"] and not p["checks"]["passed"] else "") if p["state"] == "Ready to merge" else f" ({p['state'].lower()})"))
     risky = [m for m in d["matches"] if m["kind"] == "Code"]
-    for build, where in ((False, "with risky code"), (True, "with risky build or cloud set-up")):
+    for build, where in ((False, "with risky code"), (True, "with risky workflows or servers")):
         mine = [m for m in risky if bool(m.get("build")) == build]
         danger = mix([0, *(sum(m["places"] for m in mine if m["level"] == l) for l in ("High", "Medium", "Low")), 0])
         say(f"  {n(sum(m['places'] for m in mine), 'place')} {where}" + (f": {danger}" if danger else ""))
@@ -127,7 +127,7 @@ def render(d):
     skipped = f" {n(s['code_not_read'], 'code file')} left out: tests, copied-in libraries, minified and very large files." if s.get("code_not_read") else ""
     for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history, and by DeepSecrets in the latest version. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
                               ("Risky code", "Code", "Found by Semgrep in the latest version of each repo, most serious first. The descriptions and levels are its makers'. These are places to look at, not proof of a hole." + skipped),
-                              ("Risky build and cloud set-up", "Build", "Found by Semgrep and zizmor in workflows, container files, Terraform and YAML files, most serious first. These are about how the repo is built and hosted."),
+                              ("Risky workflows and servers", "Build", "Workflows tell GitHub how to test and publish a repo. They are checked by zizmor and Semgrep. Server files describe what an app runs on: Dockerfiles, Terraform, Kubernetes and other YAML files. They are checked by Semgrep. Most serious first."),
                               ("Unlikely keys", "Unlikely key", "These look a bit like a key, but the text looks like a placeholder, a checksum or a translation, or isn't random enough, DeepSecrets isn't sure, or the token has expired.")):
         section(title, note)
         found = {}
@@ -215,7 +215,7 @@ def render(d):
         mine = [r for r in d["repos"] if r["active"] == wanted]
         if mine:
             say(f"  {title}", "")
-            out.extend(table(["Repo", "Visibility", "Last work", "Files", "Commits", "Packages", "Keys", "Risky code", "Risky set-up", "CVEs", "Renovate"],
+            out.extend(table(["Repo", "Visibility", "Last work", "Files", "Commits", "Packages", "Keys", "Risky code", "Workflows and servers", "CVEs", "Renovate"],
                              [[r["repo"] + (" (fork)" if r["fork"] else ""), r["visibility"], r["last"] or "-", *(f"{x:,}" for x in (r["files"], r["commits"], r["packages"], r["keys"], r["code"] - r.get("code_build", 0), r.get("code_build", 0), r["cves"])), r["renovate"]] for r in mine]))
             say("")
     out.pop()

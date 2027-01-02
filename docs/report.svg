@@ -15,7 +15,7 @@
 <text class="t" x="22" y="302" xml:space="preserve">    storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability</text>
 <text class="t" x="22" y="322" xml:space="preserve">    checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities</text>
 <text class="g" x="22" y="342" xml:space="preserve">  0 places with risky code</text>
-<text class="y" x="22" y="362" xml:space="preserve">  1 place with risky build or cloud set-up: 1 high</text>
+<text class="y" x="22" y="362" xml:space="preserve">  1 place with risky workflows or servers: 1 high</text>
 <text class="h" x="22" y="402" xml:space="preserve">VULNERABILITIES IN ACTIVE REPOS</text>
 <text class="d" x="22" y="422" xml:space="preserve">===============================</text>
 <text class="t" x="22" y="442" xml:space="preserve">  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium</text>
