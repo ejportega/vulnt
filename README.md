@@ -133,11 +133,14 @@ Measured on 31 December 2026, with the default settings:
 | --- | --- | --- |
 | Leaked keys | [CredData](https://github.com/Samsung/CredData), 113 of its open-source repos with 4,303 labelled secrets, most of them test values | 90% of the labelled matches listed as likely keys were real. It found 28% of the secrets. With Gitleaks alone, that was 93% and 18% |
 | Risky code, Java | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkJava) 1.2, 2,740 cases | Found 69% of the holes, and flagged 39% of the safe cases |
+| Risky code, Java apps | [RealVuln](https://github.com/kolega-ai/Real-Vuln-Benchmark), 63 apps with 2,980 labelled holes, measured on 2 January 2027 | Found 3% of the holes, and 11% of what it flagged was a labelled hole. In the 24 apps that people wrote, that was 4% and 6%. AI wrote the other 39 |
 | Risky code, Python | [OWASP Benchmark](https://github.com/OWASP-Benchmark/BenchmarkPython) 0.1, 1,230 cases | Found 19% of the holes, and flagged 6% of the safe cases. Without EyalSec's rules, that was 11% and 1% |
 | Risky code, Python apps | [RealVuln](https://github.com/kolega-ai/Real-Vuln-Benchmark), 66 apps that are unsafe on purpose, with 1,899 labelled holes | Found 19% of the holes, and 68% of what it flagged was a labelled hole. Without EyalSec's rules, that was 7% and 52% |
 | Vulnerable packages | `npm audit`, on 38 `package-lock.json` files | Listed 3,839 of the 3,847 vulnerabilities that npm reports, and 61 that it doesn't |
 
-So treat the package results as close to complete, and the others as a strong first look. **A clean report isn't proof that your code is safe**, above all in Python. To repeat the OWASP measurements, run `.venv/bin/python tests/benchmark.py`.
+So treat the package results as close to complete, and the others as a first look that misses most problems in real apps. **A clean report isn't proof that your code is safe**, above all in Java and Python apps. The OWASP Benchmark for Java is made of small test cases, so its 69% says little about real apps. There, half of the labelled holes in the apps that people wrote are missing permission checks and faults in the app's own logic, which these rules don't look for.
+
+To repeat the OWASP measurements, run `.venv/bin/python tests/benchmark.py`. For the apps, add `java` or `python`.
 
 ## Privacy
 
