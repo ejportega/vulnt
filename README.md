@@ -149,7 +149,7 @@ So treat the package results as close to complete, and the others as a strong fi
 
 - A full scan covers the repos that your own account owns. Scan organizations and other people's repos by name.
 - It reads updates from Dependabot and from the Renovate app that Mend hosts on GitHub, not one you run yourself.
-- Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed.
+- Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed. A password written in Chinese, Japanese, Thai or another language without spaces is listed as an unlikely key, because translated texts look the same.
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
 - Semgrep's rules for the hooks of Claude Code and Cursor are used only on files in `.claude` and `.cursor`, and on scripts that a hook in the repo names, because they flag too much in other scripts. The report says how many files that leaves out.

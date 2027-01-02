@@ -885,6 +885,18 @@ def test_deepsecrets_adds_passwords_and_does_not_repeat_keys(repo, monkeypatch, 
     assert key in secrets and "hunter-77" not in secrets  # a short one is hidden where it was found, not in every text of the report
     assert not any(s in json.dumps(rows) for s in (key, "hunter-77", "maybe"))
 
+def test_translated_texts_and_names_of_variables_are_unlikely_keys(repo, monkeypatch, tmp_path):
+    folder, rules, commit = repo
+    texts = ["APIキーを保存しました", "從authenticator送出的初始驗證碼", "ต้องระบุโทเค็น", "Pass-wörd-77", "пароль-7x9Q", "hunter-77"]
+    (folder / "zh.json").write_text("".join(f'  "API_TOKEN": "{t}",\n' for t in texts), encoding="utf-8")
+    (folder / "a.sh").write_text('curl -u "$API_KEY:" https://a.b/c\ncurl -u "$USER:$PASS" https://a.b/c\ncurl -u "$ecret:Xk29fLq8Zr71" https://a.b/c\n')
+    commit(b="1")
+    look, _ = sure_of(folder, monkeypatch, tmp_path, *(["zh.json", n, 17, n, 17 + len(t), 9, "Secret in code: Variable Naming"] for n, t in enumerate(texts, 1)))
+    rows, _ = keys.key_matches(str(folder), str(rules), CHOICES, look())
+    likely = {(p["file"], p["line"]) for r in rows if r["kind"] == "Key" for p in r["places"]}
+    assert {l for f, l in likely if f == "zh.json"} == {4, 5, 6}
+    assert keys.variable("$API_KEY:") and keys.variable("$USER:$PASS") and not keys.variable("$ecret:Xk29fLq8Zr71") and not keys.variable("$USER:Xk29fLq8Zr71")
+
 @pytest.mark.skipif(not os.path.exists(f"{deep.HOME}/bin/deepsecrets"), reason="DeepSecrets isn't installed")
 def test_deepsecrets_itself(repo, tmp_path):
     folder, _, commit = repo

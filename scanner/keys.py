@@ -97,6 +97,17 @@ def placeholder(secret, choices, sure=False):
     """Whether a match holds the text of a placeholder, such as YOUR_API_KEY_HERE. When DeepSecrets is sure, numbers don't count: Summer1234567 can be a real password."""
     return any(not (sure and re.search(r"\d", m[0])) for m in re.finditer(choices.get("placeholder") or r"(?!)", secret, re.I))
 
+# Chinese, Japanese, Thai, Lao, Burmese and Khmer, which are written without spaces
+TEXT = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+def translated(secret):
+    """Whether a match is a text in a language without spaces, such as "APIキーを保存しました". DeepSecrets takes that for a random password when its name holds a word like token."""
+    return len(TEXT.findall(secret)) >= 3
+
+def variable(secret):
+    """Whether a match only names variables of a script, as in curl -u "$API_KEY:"."""
+    return bool(re.fullmatch(r"(\$[A-Z_][A-Z0-9_]*:?)+", secret))
+
 def made_up(secret, choices):
     """Whether a match reads like a name or a placeholder, such as your-api-key-here or ed25519.PrivateKey, and not like a random key."""
     if placeholder(secret, choices) or counts_up(secret):
@@ -172,7 +183,7 @@ def key_matches(folder, config, choices, more=()):
                 if p["file"] in files:
                     p["branches"] = branches.get(p["file"], [])
         sure = max((x["Sure"] for x in hits if "Sure" in x), default=0) >= choices.get("sure_enough", 5)
-        weak = placeholder(key_part(secret), choices, sure) or not sure and (deep or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(harmless(secret, x["File"], lines_of(folder, x)) for x in hits))) or bool(ends and ends < today)
+        weak = placeholder(key_part(secret), choices, sure) or variable(secret) or deep and translated(secret) or not sure and (deep or rule in broad and (random < choices["random_enough_hex" if HEX.fullmatch(secret) else "random_enough"] or made_up(secret, choices) or all(harmless(secret, x["File"], lines_of(folder, x)) for x in hits))) or bool(ends and ends < today)
         for p in places:
             p["code"] = shown(p["code"], not weak, secret)
         row = {"kind": "Unlikely key" if weak else "Key", "rule": rule, "tool": "DeepSecrets" if deep else "Gitleaks", "says": best.get("Says", ""), "random": round(random, 1), "expires": ends, "test": all(in_tests(p["file"]) for p in places), "places": places}
