@@ -86,7 +86,7 @@ def matches(folder, files, kept):
         if what.endswith("Dangerous condition") and user and (len(secret) == 1 or user[2] != ":"):
             secret = user[1]
         if secret:
-            commit, date = blame(folder, file).get(line, ("", ""))
+            commit, date, born = blame(folder, file).get(line, ("", "", line))
             hits.append({"RuleID": re.sub(r"[^a-z0-9]+", "-", re.sub(r"^.*? in code: ", "", what).lower()).strip("-"), "Secret": secret, "File": file, "StartLine": line, "EndLine": end,
-                         "Commit": commit, "Date": date, "Entropy": random_bits(secret), "Sure": sure, "Says": what})
+                         "Commit": commit, "Date": date, "Born": born, "Entropy": random_bits(secret), "Sure": sure, "Says": what})
     return hits

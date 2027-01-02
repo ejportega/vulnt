@@ -199,8 +199,8 @@ def zizmor(home, repos):
 WORKFLOW = re.compile(r"\.github/(workflows/[^/]+|dependabot)\.ya?ml|(.*/)?action\.ya?ml")
 
 def workflow_matches(home, files, choices, warn, failed):
-    """({(repo, rule): {(file, line)}}, {rule: what it looks for}) from zizmor, which reads GitHub Actions workflows. files: {repo: [its files]}"""
-    spots, says, confidence = defaultdict(set), {}, {c.upper() for c in choices["confidence"]}
+    """({(repo, rule): {(file, line): level}}, {rule: what it looks for}) from zizmor, which reads GitHub Actions workflows. files: {repo: [its files]}"""
+    spots, says, confidence = defaultdict(dict), {}, {c.upper() for c in choices["confidence"]}
     unread = []
     for r, names in files.items():
         for f in filter(WORKFLOW.fullmatch, names):
@@ -217,9 +217,9 @@ def workflow_matches(home, files, choices, warn, failed):
             path = place["symbolic"]["key"].get("Local", {}).get("verbatim_path")
             if path and x["determinations"]["confidence"].upper() in confidence:  # also when a comment in the file asks to ignore it
                 r, f = os.path.normpath(path).split("/", 1)
-                spots[(r, x["ident"])].add((f, place["concrete"]["location"]["start_point"]["row"] + 1))
-                level = LEVELS.get(x["determinations"]["severity"].upper(), "Low")
-                says[x["ident"]] = {"says": x["desc"], "more": x["url"], "level": max(level, says.get(x["ident"], {}).get("level", "Low"), key=ORDER.index)}
+                at, line = spots[(r, x["ident"])], (f, place["concrete"]["location"]["start_point"]["row"] + 1)
+                at[line] = max(LEVELS.get(x["determinations"]["severity"].upper(), "Low"), at.get(line, "Low"), key=ORDER.index)  # it gives each place its own
+                says[x["ident"]] = {"says": x["desc"], "more": x["url"]}
     return spots, says
 
 LEVELS = {"ERROR": "High", "CRITICAL": "High", "HIGH": "High", "WARNING": "Medium", "MEDIUM": "Medium"}  # the makers' own words for how serious a finding is
@@ -230,20 +230,20 @@ def rule_texts(rules):
     return {r["id"]: {"says": " ".join(r.get("message", "").split()), "more": next((u for u in (r.get("metadata") or {}).get("references") or [] if str(u).startswith("https://")), ""), "level": LEVELS.get(str(r.get("severity")).upper(), "Low")} for r in rules}
 
 def merge(semgrep, zizmor, says):
-    """{(repo, rules): (tools, places)}. Rules with the same name are one finding for each level, and a line that several of them flag gets the highest.
+    """{(repo, rules, level): (tools, places)}. Rules with the same name are one finding for each level, and a line that several of them flag gets the highest.
     When both tools flag exactly the same lines, that is one finding with both names."""
     flagged, found = defaultdict(list), {}  # {(repo, short name): [(tool, rule, places)]}
     for (r, rule), at in semgrep.items():
         flagged[r, short(rule)].append(("Semgrep", rule, at))
     for (r, rule), at in sorted(zizmor.items(), key=lambda x: x[0] not in flagged):
-        same = next((k for k, hits in flagged.items() if k[0] == r and {tool for tool, *_ in hits} == {"Semgrep"} and set().union(*(there for *_, there in hits)) == at), (r, rule))
+        same = next((k for k, hits in flagged.items() if k[0] == r and {tool for tool, *_ in hits} == {"Semgrep"} and set().union(*(there for *_, there in hits)) == set(at)), (r, rule))
         flagged[(r, rule) if (r, rule) in flagged else same].append(("zizmor", rule, at))
     for (r, _), hits in flagged.items():
-        level = {p: max((says.get(rule, {}).get("level", "Low") for _, rule, at in hits if p in at), key=ORDER.index) for p in set().union(*(at for *_, at in hits))}
+        level = {p: max((at[p] if isinstance(at, dict) else says.get(rule, {}).get("level", "Low") for _, rule, at in hits if p in at), key=ORDER.index) for p in set().union(*(at for *_, at in hits))}
         for l in set(level.values()):
             places = {p for p in level if level[p] == l}
-            some = [(tool, rule) for tool, rule, at in hits if at & places]
-            found[(r, " / ".join(rule for _, rule in some))] = (", ".join(dict.fromkeys(tool for tool, _ in some)), places)
+            some = [(tool, rule) for tool, rule, at in hits if places & set(at)]
+            found[(r, " / ".join(rule for _, rule in some), l)] = (", ".join(dict.fromkeys(tool for tool, _ in some)), places)
     return found
 
 def not_read(files, scanned, rules):
@@ -255,7 +255,7 @@ def places(home, r, spots):
     """The line, commit and date for each (file, line)."""
     rows = []
     for f, n in sorted(spots):
-        commit, date = blame(f"{home}/{r}", f).get(n, ("", ""))
+        commit, date, _ = blame(f"{home}/{r}", f).get(n, ("", "", n))
         text = open(f"{home}/{r}/{f}", errors="replace").read().splitlines()[n - 1:n + 1]
         line = text[0] if text and len(text[0].strip()) >= 8 else " ".join(t.strip() for t in text)  # a bare "echo" says nothing without the line after it
         rows.append({"file": f, "line": n, "latest": True, "code": shown(line), "test": in_tests(f), "commit": commit, "date": date})
