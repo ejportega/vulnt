@@ -39,3 +39,15 @@ cve_score = 9.0      # vulnerabilities with this score or higher are listed one 
 # repo = "my-app"               # leave out for all repos. * matches anything
 # file = "tools/*"              # leave out for all files
 # until = 2027-06-30            # leave out for always
+
+[[accept]]
+id = "github-actions-mutable-action-tag"
+reason = "Files of a lesson, which GitHub never runs"
+repo = "antipode"
+file = "lessons/*"
+
+[[accept]]
+id = "github-actions-mutable-action-tag"
+reason = "Example workflow of a lesson, which GitHub never runs"
+repo = "wakeful"
+file = "shop/.github/workflows/deliver.yml"
