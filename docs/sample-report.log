@@ -11,7 +11,8 @@ SUMMARY
   2 updates ready to merge
     storefront #42: Update dependency minimist to v1.2.6 [security], fixes 1 vulnerability
     checkout-api #17: Update dependency lodash to v4.17.21 [security], fixes 2 vulnerabilities
-  1 place with risky code: 1 high
+  0 places with risky code
+  1 place with risky build or cloud set-up: 1 high
 
   Read 812 files, 1,904 commits and 1,127 packages. 2 of 3 repos are active: a person committed in the last 365 days.
 
@@ -37,9 +38,17 @@ gone.
 
 RISKY CODE
 ==========
-Found by Semgrep and zizmor in the latest version of each repo, most serious first. The descriptions and
-levels are theirs. These are places to look at, not proof of a hole. 14 code files left out: tests, copied-in
-libraries, minified and very large files.
+Found by Semgrep in the latest version of each repo, most serious first. The descriptions and levels are its
+makers'. These are places to look at, not proof of a hole. 14 code files left out: tests, copied-in libraries,
+minified and very large files.
+
+  None found.
+
+
+RISKY BUILD AND CLOUD SET-UP
+============================
+Found by Semgrep and zizmor in workflows, container files, Terraform and YAML files, most serious first. These
+are about how the repo is built and hosted.
 
   run-shell-injection / template-injection  [Semgrep, zizmor, high]  1 place
   Using variable interpolation `${{...}}` with `github` context data in a `run:` step could allow an attacker
@@ -106,16 +115,16 @@ REPOS
 =====
   Active
 
-  Repo          Visibility  Last work   Files  Commits  Packages  Keys  Risky code  CVEs  Renovate
-  ------------  ----------  ----------  -----  -------  --------  ----  ----------  ----  --------
-  storefront    Private     2026-12-27    402    1,180       689     0           1     1  On
-  checkout-api  Private     2026-12-27    379      611       438     0           0     2  On
+  Repo          Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Risky set-up  CVEs  Renovate
+  ------------  ----------  ----------  -----  -------  --------  ----  ----------  ------------  ----  --------
+  storefront    Private     2026-12-27    402    1,180       689     0           0             1     1  On
+  checkout-api  Private     2026-12-27    379      611       438     0           0             0     2  On
 
   Parked
 
-  Repo     Visibility  Last work   Files  Commits  Packages  Keys  Risky code  CVEs  Renovate
-  -------  ----------  ----------  -----  -------  --------  ----  ----------  ----  ----------
-  old-bot  Private     2021-03-02     31      113         0     1           0     0  Not set up
+  Repo     Visibility  Last work   Files  Commits  Packages  Keys  Risky code  Risky set-up  CVEs  Renovate
+  -------  ----------  ----------  -----  -------  --------  ----  ----------  ------------  ----  ----------
+  old-bot  Private     2021-03-02     31      113         0     1           0             0     0  Not set up
 
 
 LANGUAGES

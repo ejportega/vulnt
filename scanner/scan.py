@@ -182,7 +182,8 @@ def scan(root, choices, say, target=""):
         says |= zizmor_says | code.rule_texts(rules)
         risky = [(r, rule, tool, at, level) for (r, rule, level), (tool, at) in code.merge(spots, flagged, says).items()]
         for (r, rule, tool, _, level), found in zip(risky, pool.map(lambda x: code.places(home, x[0], x[3]), risky)):
-            add(r, "Code", tool, rule, found, level=level, random=None, expires="")
+            for build in (False, True):
+                add(r, "Code", tool, rule, [p for p in found if bool(code.BUILD.fullmatch(p["file"])) == build], level=level, build=build, random=None, expires="")
         listed, broken, no_list = osv.result()
     read, kinds = cves.by_file(listed, trial, exploited), cves.kinds(listed, trial)
     shutil.rmtree(trial)
@@ -217,7 +218,7 @@ def scan(root, choices, say, target=""):
     for r, m in repos.items():
         count = lambda kind: counts[r, kind]
         rows.append({**{k: v for k, v in m.items() if k != "from"}, "active": active[r], "last": last[r], "commits": commits[r], "files": len(files[r]), "packages": len(packages.get(r, ())),
-                     "keys": count("Key"), "code": count("Code"), "unlikely": count("Unlikely key"), "cves": len(now[r]),
+                     "keys": count("Key"), "code": count("Code"), "code_build": sum(x["places"] for x in matches if x["repo"] == r and x.get("build")), "unlikely": count("Unlikely key"), "cves": len(now[r]),
                      **{f"cves_{l.lower()}": sum(h["severity"] == l for h in now[r]) for l in cves.LEVELS},
                      "renovate": state[r][0], "renovate_link": state[r][1], **setup.read(home, r, files[r], state[r][0], packages.get(r)), "loose": sorted({n for place in versions.get((r, "now"), {}).values() for n in shelf.loose.get(place, [])}), "inherited": cves.inherited(versions.get((r, "now"), {}), read),
                      "pulls": sum(p["repo"] == r and p["status"] in ("Open", "Setup") for p in pulls)})

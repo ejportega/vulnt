@@ -296,6 +296,18 @@ def test_report_lists_a_rule_by_level():
     text = report.render(data)
     assert text.count("\n  xss  [Semgrep, high]  2 places\n") == text.count("\n\n  xss  [Semgrep, medium]  1 place\n") == 1 and "look at, not proof of a hole.\n\n  xss" in text.replace("\nlevels are", " levels are")
 
+def test_report_lists_the_app_apart_from_what_builds_and_hosts_it():
+    for file, build in ((".github/workflows/ci.yml", True), ("action.yml", True), ("web/Dockerfile", True), ("api.Dockerfile", True), ("docker-compose.yaml", True), ("infra/main.tf", True), ("k8s/web.yaml", True),
+                        ("routes/login.ts", False), ("src/dockerfile_parser.py", False), ("lib/github/workflows.js", False), ("terraform/run.py", False)):
+        assert bool(code.BUILD.fullmatch(file)) == build, file
+    finding = results()["matches"][0] | {"kind": "Code", "tool": "Semgrep"}
+    data = results(matches=[finding | {"id": "a", "rule": "sql", "level": "High", "build": False}, finding | {"id": "b", "rule": "tls", "level": "Medium", "build": True, "places": 2}],
+                   places=[results()["places"][0] | {"match_id": "a"}, *[results()["places"][0] | {"match_id": "b", "line": n} for n in (1, 2)]])
+    text = report.render(data)
+    assert "  1 place with risky code: 1 high\n  2 places with risky build or cloud set-up: 2 medium\n" in text
+    app, rest = text.split("\nRISKY CODE\n")[1].split("\nRISKY BUILD AND CLOUD SET-UP\n")
+    assert "\n  sql  [" in app and "  tls  [" not in app and "\n  tls  [" in rest and "  sql  [" not in rest
+
 def test_report():
     text = report.render(results(changes=[{"change": "Gone", "what": "repo", "repo": "old", "text": "old"}]))
     top = text.split("CHANGES")[0]

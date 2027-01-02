@@ -107,8 +107,11 @@ def render(d):
     for p in opened:
         if p["state"] == "Ready to merge" or p["fixes"] or p["security"]:
             say(f"    {p['repo']} #{p['number']}: {p['title']}" + (" [security]" if p["security"] else "") + (f", fixes {n(p['fixes'], 'vulnerability')}" if p["fixes"] else "") + ((" (no checks ran)" if p["checks"] and not p["checks"]["passed"] else "") if p["state"] == "Ready to merge" else f" ({p['state'].lower()})"))
-    danger = mix([0, *(s.get(f"code_{l}", 0) for l in ("high", "medium", "low")), 0])
-    say(f"  {n(s['code'], 'place')} with risky code" + (f": {danger}" if danger else ""))
+    risky = [m for m in d["matches"] if m["kind"] == "Code"]
+    for build, where in ((False, "with risky code"), (True, "with risky build or cloud set-up")):
+        mine = [m for m in risky if bool(m.get("build")) == build]
+        danger = mix([0, *(sum(m["places"] for m in mine if m["level"] == l) for l in ("High", "Medium", "Low")), 0])
+        say(f"  {n(sum(m['places'] for m in mine), 'place')} {where}" + (f": {danger}" if danger else ""))
     if lost:
         say(f"  {n(len(lost), 'repo')} no longer in your GitHub list: {', '.join(c['repo'] for c in lost)}")
     say("", f"  Read {n(s['files'], 'file')}, {n(s['commits'], 'commit')} and {n(s['packages'], 'package')}." + ("" if "/" in s.get("target", "") else f" {s['active']} of {s['repos']} repos are active: a person committed in the last {s['active_days']} days."))
@@ -121,13 +124,15 @@ def render(d):
     for c in d["changes"]:
         say(f"  {c['change'].upper():<5}{c['what']:<14}{c['repo']}" + (f": {c['text']}" if c["what"] != "repo" else ""))
 
+    skipped = f" {n(s['code_not_read'], 'code file')} left out: tests, copied-in libraries, minified and very large files." if s.get("code_not_read") else ""
     for title, kind, note in (("Likely keys", "Key", "Found by Gitleaks in all files and the full history, and by DeepSecrets in the latest version. The values are hidden. A key that was ever committed can still be read from the history, so revoke it even if the file is gone."),
-                              ("Risky code", "Code", "Found by Semgrep and zizmor in the latest version of each repo, most serious first. The descriptions and levels are theirs. These are places to look at, not proof of a hole." + (f" {n(s['code_not_read'], 'code file')} left out: tests, copied-in libraries, minified and very large files." if s.get("code_not_read") else "")),
+                              ("Risky code", "Code", "Found by Semgrep in the latest version of each repo, most serious first. The descriptions and levels are its makers'. These are places to look at, not proof of a hole." + skipped),
+                              ("Risky build and cloud set-up", "Build", "Found by Semgrep and zizmor in workflows, container files, Terraform and YAML files, most serious first. These are about how the repo is built and hosted."),
                               ("Unlikely keys", "Unlikely key", "These look a bit like a key, but the text looks like a placeholder, a checksum or a translation, or isn't random enough, DeepSecrets isn't sure, or the token has expired.")):
         section(title, note)
         found = {}
         for m in d["matches"]:
-            if m["kind"] == kind:
+            if ("Build" if m.get("build") else m["kind"]) == kind:
                 found.setdefault((m["rule"], m.get("level")), []).append(m)
         for (rule, _), ms in found.items():
             level = f", {ms[0]['level'].lower()}" if ms[0].get("level") else ""
@@ -210,8 +215,8 @@ def render(d):
         mine = [r for r in d["repos"] if r["active"] == wanted]
         if mine:
             say(f"  {title}", "")
-            out.extend(table(["Repo", "Visibility", "Last work", "Files", "Commits", "Packages", "Keys", "Risky code", "CVEs", "Renovate"],
-                             [[r["repo"] + (" (fork)" if r["fork"] else ""), r["visibility"], r["last"] or "-", *(f"{r[k]:,}" for k in ("files", "commits", "packages", "keys", "code", "cves")), r["renovate"]] for r in mine]))
+            out.extend(table(["Repo", "Visibility", "Last work", "Files", "Commits", "Packages", "Keys", "Risky code", "Risky set-up", "CVEs", "Renovate"],
+                             [[r["repo"] + (" (fork)" if r["fork"] else ""), r["visibility"], r["last"] or "-", *(f"{x:,}" for x in (r["files"], r["commits"], r["packages"], r["keys"], r["code"] - r.get("code_build", 0), r.get("code_build", 0), r["cves"])), r["renovate"]] for r in mine]))
             say("")
     out.pop()
     section("Languages", f"Semgrep used {n(s['semgrep_rules'], 'security rule')}. A language with 0 rules isn't checked for risky code.")

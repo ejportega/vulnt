@@ -196,6 +196,8 @@ def zizmor(home, repos):
     except (subprocess.TimeoutExpired, ValueError) as e:
         return None, str(e)[:300]
 
+# workflows, containers, and what sets up servers and the cloud. The rules for YAML are nearly all about those
+BUILD = re.compile(r"\.(github|circleci|buildkite)/.*|(.*/)?((dockerfile|containerfile|jenkinsfile)([.-][^/]*)?|[^/]*\.(dockerfile|ya?ml|tf|tfvars|hcl|bicep))", re.I)
 WORKFLOW = re.compile(r"\.github/(workflows/[^/]+|dependabot)\.ya?ml|(.*/)?action\.ya?ml")
 
 def workflow_matches(home, files, choices, warn, failed):
