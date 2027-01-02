@@ -1,7 +1,7 @@
 """Turns the results into the report log: plain text, the same in the terminal and in the file."""
 import datetime, re, textwrap
 from itertools import groupby
-from .cves import LEVELS, malicious_or_bad, number as version_key
+from .cves import LEVELS, malicious_or_bad, number as version_key, weight
 from .updates import STATES
 
 clean = lambda s: re.sub(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", " ", str(s))  # text from a repo can't control the terminal
@@ -19,18 +19,25 @@ def by_package(holes):
     groups = {}
     for h in holes:
         groups.setdefault((h["repo"], h["package"], h["version"]), []).append(h)
-    return sorted(groups.values(), key=lambda g: (not any(h["cve"].startswith("MAL-") for h in g), not any(h.get("exploited") for h in g), all(h["development"] for h in g), -max(h["score"] or 0 for h in g), g[0]["repo"].lower(), g[0]["package"]))
+    return sorted(groups.values(), key=lambda g: (not any(h["cve"].startswith("MAL-") for h in g), not any(h.get("exploited") for h in g), all(h["development"] for h in g), -max(map(weight, g)), g[0]["repo"].lower(), g[0]["package"]))
 
 def score(group):
-    top = max((h["score"] for h in group if h["score"] is not None), default=None)
-    return "malicious" if any(h["cve"].startswith("MAL-") for h in group) else "-" if top is None else str(top)
+    """What is known about the worst one. Some advisories give a level without a score, and some give neither."""
+    top = max(group, key=weight)
+    return "score malicious" if any(h["cve"].startswith("MAL-") for h in group) else f"score {top['score']}" if top["score"] is not None else "no score" + (f", {top['severity'].lower()}" if top["severity"] != "Unknown" else "")
 
 def fix(group):
     fixes = [h["fixed_in"] for h in group]
     return max(fixes, key=version_key) if all(fixes) else "partly, " + max(fixes, key=version_key) if any(fixes) else "no fix yet"
 
+def fix_from(group):
+    """The advisory that the version in fix comes from. Its text can say something else than its range, so the report names it."""
+    return max(group, key=lambda h: (version_key(h["fixed_in"]), bool(h.get("fix_from")))).get("fix_from", "")  # of two with the same version, the one that names its advisory
+
+few = lambda names: ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+
 def worst(group):
-    top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), not h.get("exploited"), -(h["score"] or 0), h["cve"]))["cve"]
+    top = min(group, key=lambda h: (not h["cve"].startswith("MAL-"), not h.get("exploited"), -weight(h), h["cve"]))["cve"]
     return top if len(group) == 1 else f"{top} and {len(group) - 1} more"
 
 def still(p):
@@ -93,8 +100,8 @@ def render(d):
     say(f"  {n(s['cves_active'], 'known vulnerability')}{here and f' in {here}'}" + (f": {levels}" if levels else "") + (f". Attackers are using {s['exploited']} of them" if s.get("exploited") else ""))
     for g in bad:
         update = number_of(g[0]["update"])
-        say(f"    {g[0]['repo']}: {g[0]['package']} {g[0]['version']}, score {score(g)}, {'fixed in ' if any(h['fixed_in'] for h in g) else ''}{fix(g)}" + (f", in pull request {update}" if update else "") + (f" [{ATTACKED}]" if any(h.get("exploited") for h in g) else "") + (" [development only]" if all(h["development"] for h in g) else ""))
-    if blind := [r for r in d["repos"] if r["active"] and (r.get("unlocked") or r.get("loose"))]:
+        say(f"    {g[0]['repo']}: {g[0]['package']} {g[0]['version']}, {score(g)}, {'fixed in ' if any(h['fixed_in'] for h in g) else ''}{fix(g)}" + (f", in pull request {update}" if update else "") + (f" [{ATTACKED}]" if any(h.get("exploited") for h in g) else "") + (" [development only]" if all(h["development"] for h in g) else ""))
+    if blind := [r for r in d["repos"] if r["active"] and (r.get("unlocked") or r.get("loose") or r.get("inherited"))]:
         say(f"  {n(len(blind), 'repo')} with packages that could not be checked, because no exact versions are written down")
     say(f"  {n(s['ready'], 'update')} ready to merge")
     for p in opened:
@@ -139,21 +146,25 @@ def render(d):
     for g in by_package(active):
         first, update = g[0], by_id.get(next((h["update"] for h in g if h["update"]), ""))
         count = mix([sum(h["severity"] == l for h in g) for l in LEVELS])
-        say(f"  {first['repo']}: {first['package']} {first['version']}  score {score(g)}, {count}" + ("  [development only]" if first["development"] else "") + (f"  [{ATTACKED}]" if any(h.get("exploited") for h in g) else ""))
+        say(f"  {first['repo']}: {first['package']} {first['version']}  {score(g)}, {count}" + ("  [development only]" if first["development"] else "") + (f"  [{ATTACKED}]" if any(h.get("exploited") for h in g) else ""))
         say(f"      {worst(g)}" + (f": {clean(first['title'])}" if len(g) == 1 and first["title"] else ""))
         fixes = fix(g)
-        say(f"      Fix: {fixes}" + (f", in pull request #{update['number']}" if update else "" if fixes == "no fix yet" else ", no pull request yet"))
+        say(f"      Fix: {fixes}" + (f", in pull request #{update['number']}" if update else "" if fixes == "no fix yet" else ", no pull request yet") + (f" (version range from {fix_from(g)})" if fix_from(g) else ""))
         if len(first["way"]) > 1:
             say(f"      Comes with: {' > '.join(first['way'][:-1])}")
+        if first.get("workspaces"):
+            say(f"      Workspaces: {few(['(root)' if w == '.' else w for w in first['workspaces']])}")
     if not active:
         say("  None found." if not blind else "  None found in the packages that could be checked.")
     if blind:
-        section("Packages that could not be checked", "These have no lock file, or no exact version, so the repo doesn't say which versions are in use. Commit a lock file to have them checked.")
+        section("Packages that could not be checked", "These have no lock file, or no exact version, so the repo doesn't say which versions are in use. Commit a lock file to have them checked. For Maven, write the versions in the pom.xml.")
         for r in blind:
             for f in r.get("unlocked", []):
                 say(f"  {r['repo']}: {f}")
             if r.get("loose"):
-                say(f"  {r['repo']}: " + ", ".join(r["loose"][:12]) + (f" and {len(r['loose']) - 12} more" if len(r["loose"]) > 12 else "") + " in a requirements file")
+                say(f"  {r['repo']}: {few(r['loose'])} in a requirements file")
+            if r.get("inherited"):
+                say(f"  {r['repo']}: {few(r['inherited'])} in a pom.xml that takes the version from elsewhere")
     if len(d["history"]) > 1:
         section("Vulnerabilities over time", (f"{here.capitalize()} over the last year, on days" if here else "Over the last year, on days") + " their packages changed, judged by what is known today.")
         out.extend(table(["Day", "Total", *LEVELS], [[h["day"], f"{h['total']:,}", *(f"{h[l.lower()]:,}" for l in LEVELS)] for h in d["history"]]))

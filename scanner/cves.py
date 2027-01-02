@@ -1,7 +1,7 @@
 """Packages and their known vulnerabilities. OSV-Scanner reads the package files as they are now, as each update would leave them, and as they were before."""
 import collections, datetime, hashlib, html, json, os, re, subprocess
 from .repos import blobs, git
-from .tree import ways_in
+from .tree import READERS, ways_in
 
 plain = lambda text: re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", html.unescape(text).replace("\u200b", "").replace("`", "")).strip()
 
@@ -47,21 +47,25 @@ def number(version):
 same_name = lambda name: re.sub(r"[-_.]+", "-", name).lower()
 
 def fixed_in(records, package):
-    """The first version without the hole, from the range that the version in use falls in; '' when there is none yet."""
+    """(the first version without the hole, the advisory that says so), from the range that the version in use falls in; '' and '' when there is none yet."""
     fixes = []
-    for a in (a for r in records for a in r.get("affected", []) if same_name(a.get("package", {}).get("name", "")) == same_name(package["name"])):
+    for i, a in ((r["id"], a) for r in records for a in r.get("affected", []) if same_name(a.get("package", {}).get("name", "")) == same_name(package["name"])):
         for events in (r["events"] for r in a.get("ranges", []) if r["type"] != "GIT"):
             start = "0"
             for e in events:
                 start = e.get("introduced", start)
                 if "fixed" in e and number(start) <= number(package["version"]) < number(e["fixed"]):
-                    fixes.append(e["fixed"])
-    return max(fixes, key=number, default="")
+                    fixes.append((e["fixed"], i))
+    return max(fixes, key=lambda f: number(f[0]), default=("", ""))
 
 LEVELS = ("Critical", "High", "Medium", "Low", "Unknown")
 
 def words(score):
     return "" if score is None else "Critical" if score >= 9 else "High" if score >= 7 else "Medium" if score >= 4 else "Low"
+
+def weight(hole):
+    """A score to sort and choose by. An advisory can give a level without a score, and then the lowest score of that level counts."""
+    return hole["score"] if hole["score"] is not None else {"Critical": 9.0, "High": 7.0, "Medium": 4.0, "Low": 0.1}.get(hole["severity"], 0)
 
 def link(i):
     return f"https://nvd.nist.gov/vuln/detail/{i}" if i.startswith("CVE-") else f"https://github.com/advisories/{i}" if i.startswith("GHSA-") else f"https://osv.dev/vulnerability/{i}"
@@ -189,12 +193,22 @@ def by_file(results, folder, exploited=()):
                 ids = sorted({*g["ids"], *g.get("aliases", [])})
                 name, score = main_id(ids), float(g["max_severity"]) if g.get("max_severity") else None
                 said = next((s.capitalize().replace("Moderate", "Medium") for v in mine if isinstance(s := (v.get("database_specific") or {}).get("severity"), str)), "")
-                holes.append({"package": p["name"], "version": p["version"], "fixed_in": fixed_in(mine, p), "cve": name, "ids": ids, "score": score,
+                fixed, says_so = fixed_in(mine, p)
+                holes.append({"package": p["name"], "version": p["version"], "fixed_in": fixed, "fix_from": says_so, "cve": name, "ids": ids, "score": score,
                     "severity": "Critical" if name.startswith("MAL-") else words(score) or (said if said in LEVELS else "Unknown"), "exploited": not exploited.isdisjoint(ids) if exploited else False,
                     "title": plain(next((v["summary"] for v in sorted(mine, key=lambda v: not v["id"].startswith("GHSA-")) if v.get("summary")), "")), "link": link(name),
                     "development": bool(x.get("dependency_groups")) and set(x["dependency_groups"]) <= DEVELOPMENT})
         found[os.path.relpath(source["source"]["path"], folder)] = packages, holes
     return found
+
+def kinds(results, folder):
+    """{place on the shelf: the kinds of package in it, such as npm}"""
+    folder = os.path.realpath(folder)
+    return {os.path.relpath(s["source"]["path"], folder): {x["package"].get("ecosystem", "").split(":")[0] for x in s["packages"]} for s in results}
+
+def inherited(places, read):
+    """The packages in these pom.xml files without a version of their own. It comes from a parent or a list of versions that isn't in the repo."""
+    return sorted({name for f, place in places.items() if f.endswith("pom.xml") for name, version in read.get(place, ((), ()))[0] if not version or "${" in version})
 
 def gather(places, read):
     """({(name, version)}, {(package, version, id): hole}) for one version of a repo. places: {path: place on the shelf}"""
@@ -203,22 +217,26 @@ def gather(places, read):
         some, holes = read.get(place, ((), ()))
         packages |= set(some)
         for h in holes:
-            row = found.setdefault((h["package"], h["version"], h["cve"]), {**h, "files": [], "way": [], "update": ""})
+            row = found.setdefault((h["package"], h["version"], h["cve"]), {**h, "files": [], "way": [], "workspaces": [], "update": ""})
             row["files"].append(f)
             row["development"] = row["development"] and h["development"]
     return packages, found
 
 def explain(holes, folder):
-    """Adds how each vulnerable package got into the repo."""
+    """Adds how each vulnerable package got into the repo, and which workspaces have it. Returns the lock files that should tell but couldn't be read."""
     ways = {}
     for h in holes:
         for f in h["files"]:
             if f not in ways:
-                ways[f] = ways_in(f"{folder}/{f}")
-        known = [ways[f][(h["package"], h["version"])] for f in h["files"] if (h["package"], h["version"]) in ways[f]]
+                ways[f] = ways_in(f"{folder}/{f}", os.path.dirname(f))
+        known = {f: ways[f][(h["package"], h["version"])] for f in h["files"] if (h["package"], h["version"]) in ways[f]}
         if known:
-            h["way"], _ = min(known, key=lambda k: (k[1], len(k[0])))
-            h["development"] = h["development"] or len(known) == len(h["files"]) and all(dev for _, dev in known)
+            h["way"], only_dev, _ = min(known.values(), key=lambda k: (k[1], len(k[0])))
+            named = {f: known[f][2] if f in known else [] for f in h["files"] if f not in known or known[f][1] == only_dev}
+            if any(named.values()):  # next to these, a file that names no workspaces is listed itself, or the list would look complete without it
+                h["workspaces"] = sorted({w for f, some in named.items() for w in some or [f]})
+            h["development"] = h["development"] or len(known) == len(h["files"]) and only_dev
+    return [f for f in ways if not ways[f] and os.path.basename(f) in READERS]
 
 def history(days, found, now, today):
     """One row per day: how many known holes the active repos had, judged by what is known today."""
@@ -254,10 +272,10 @@ def add_described(row, body, holes):
         if not mine:
             package, version, fixed = versions[0] if versions else ("", "", "")
             name = main_id(ids)
-            mine = [{"package": package, "version": version, "fixed_in": fixed, "cve": name, "ids": sorted(ids), "score": score, "severity": words(score) or severity or "Unknown", "title": title, "link": link(name), "files": [], "way": [], "development": False, "exploited": False}]
+            mine = [{"package": package, "version": version, "fixed_in": fixed, "fix_from": "", "cve": name, "ids": sorted(ids), "score": score, "severity": words(score) or severity or "Unknown", "title": title, "link": link(name), "files": [], "way": [], "workspaces": [], "development": False, "exploited": False}]
             holes += mine
         for h in mine:
             h["update"] = row["link"]
 
 def malicious_or_bad(hole, limit):
-    return hole.get("exploited", False) or hole["cve"].startswith("MAL-") or (hole["score"] or 0) >= limit
+    return hole.get("exploited", False) or hole["cve"].startswith("MAL-") or weight(hole) >= limit

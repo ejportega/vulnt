@@ -65,10 +65,10 @@ listed in results/cves.json.
 
   checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium
       CVE-2021-23337 and 1 more
-      Fix: 4.17.21, in pull request #17
+      Fix: 4.17.21, in pull request #17 (version range from GHSA-35jh-r3h4-6jhm)
   storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]
       CVE-2021-44906: Prototype Pollution in minimist
-      Fix: 1.2.6, in pull request #42
+      Fix: 1.2.6, in pull request #42 (version range from GHSA-xvch-5gv4-984h)
       Comes with: mkdirp
 
 

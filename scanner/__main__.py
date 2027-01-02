@@ -5,10 +5,11 @@
 ./vulnt report                 prints the last report again, without scanning. Add <owner>/<repo>, --org <name> or ./<folder> for theirs
 
   --fail-on <what>             ends with code 3 when the scan finds this in an active repo: keys, exploited, critical, high, medium or low.
-                               Separate several with commas. A level is for vulnerabilities and risky code, and includes everything above it
+                               Separate several with commas. A level is for vulnerabilities and risky code, and includes everything above it.
+                               low also includes the vulnerabilities that have no level
   --help                       shows this
 
-Ends with 0 when everything was checked, 1 when the scan failed or a repo could not be checked in full, 2 when the command is wrong."""
+Ends with 0 when everything was checked, 1 when the scan failed, or a repo or something that --fail-on names could not be checked in full, 2 when the command is wrong."""
 import argparse, fcntl, os, re, shutil, subprocess, sys, tomllib
 from datetime import datetime
 from . import report, scan
@@ -80,6 +81,7 @@ def failing(data, fail):
     active = {r["repo"] for r in data["repos"] if r["active"]}
     levels = [f.capitalize() for f in fail if f.capitalize() in LEVELS]
     enough = LEVELS[:LEVELS.index(max(levels, key=LEVELS.index)) + 1] if levels else ()
+    enough += ("Unknown",) * ("Low" in enough)  # no level says nothing about how serious it is
     keys = "keys" in fail and sum(m["places"] for m in data["matches"] if m["kind"] == "Key" and m["repo"] in active)
     holes = sum(h["severity"] in enough or ("exploited" in fail and h["exploited"]) for h in data["cves"] if h["active"])
     code = sum(m["places"] for m in data["matches"] if m["kind"] == "Code" and m["level"] in enough and m["repo"] in active)
@@ -118,6 +120,9 @@ def main(args):
     if found := failing(data, fail):
         print(f"Found {' and '.join(found)} that --fail-on {','.join(fail)} asks about", file=sys.stderr)
         return 3
+    if "exploited" in fail and not data["summary"]["exploited_known"]:
+        print("CISA's list could not be downloaded, so nobody can say whether --fail-on exploited would find something", file=sys.stderr)
+        return 1
     return 1 if data["summary"]["incomplete"] else 0
 
 if __name__ == "__main__":

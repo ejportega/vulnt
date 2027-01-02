@@ -19,7 +19,7 @@
 <text class="d" x="22" y="402" xml:space="preserve">===============================</text>
 <text class="t" x="22" y="422" xml:space="preserve">  checkout-api: lodash 4.17.20  score 7.2, 1 high and 1 medium</text>
 <text class="m" x="22" y="442" xml:space="preserve">      CVE-2021-23337 and 1 more</text>
-<text class="m" x="22" y="462" xml:space="preserve">      Fix: 4.17.21, in pull request #17</text>
+<text class="m" x="22" y="462" xml:space="preserve">      Fix: 4.17.21, in pull request #17 (version range from GHSA-35jh-r3h4-6jhm)</text>
 <text class="t" x="22" y="482" xml:space="preserve">  storefront: minimist 1.2.5  score 9.8, 1 critical  [development only]</text>
 <text class="h" x="22" y="522" xml:space="preserve">UPDATES FROM RENOVATE AND DEPENDABOT</text>
 <text class="d" x="22" y="542" xml:space="preserve">====================================</text>
