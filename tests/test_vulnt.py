@@ -50,6 +50,17 @@ def test_malicious_package_is_in_the_summary_without_a_score():
     hole = holes_of(osv(ids=("MAL-2026-1",), aliases=(), score=""))[0]
     assert hole["severity"] == "Critical" and cves.malicious_or_bad(hole, 9.0)
 
+def test_a_level_without_a_score_counts():
+    def hole(level, **more):
+        result = osv(score="", **more)
+        result["packages"][0]["vulnerabilities"][0]["database_specific"] = {"severity": level}
+        return holes_of(result)[0] | {"repo": "demo", "active": True}
+    critical, scored = hole("CRITICAL"), holes_of(osv(name="other", score="8.1"))[0] | {"repo": "demo", "active": True}
+    assert critical["score"] is None and cves.malicious_or_bad(critical, 9.0) and not cves.malicious_or_bad(hole("HIGH"), 9.0)
+    assert [g[0]["package"] for g in report.by_package([scored, critical])] == ["left-pad", "other"]
+    assert "left-pad 1.0.0, no score, critical, fixed in 1.2.0" in report.render(results(cves=[critical])).split("CHANGES")[0]
+    assert report.score([critical, scored]) == "no score, critical" and report.score([scored]) == "score 8.1"
+
 def test_pull_request_is_linked_and_only_missing_holes_are_added():
     row = {"repo": "demo", "changes": updates.table_changes(BODY), "link": "https://github.com/me/demo/pull/7"}
     assert row["changes"] == ["left-pad 1.0.0 → 1.2.0"]
@@ -687,6 +698,9 @@ def test_lock_files_that_do_not_tell_are_named(repo, monkeypatch, tmp_path):
     choices["repos"]["active_days"] = 365
     monkeypatch.setattr(cves, "osv_scanner", lambda *a: ([], {}, []))
     assert look() == []  # nothing vulnerable, so nothing to explain
+    monkeypatch.setattr(cves, "osv_scanner", lambda *a: (listed(*a)[0], {}, ["npm", "Go"]))
+    summary = scan.scan(str(tmp_path / "vulnt"), choices, lambda step: None)["summary"]
+    assert summary["incomplete"] == {"demo": ["OSV.dev's vulnerability list for npm could not be loaded, so its packages of that kind weren't checked"]}  # it has nothing for Go
 
 def test_report_names_the_advisory_behind_a_fix():
     result = osv(ids=("GHSA-aaaa-bbbb-cccc", "PYSEC-1"))
@@ -746,6 +760,31 @@ def test_fail_on():
     assert command.failing(data, ["keys"]) == ["1 likely key"] and command.failing(data, ["high"]) == ["1 known vulnerability"] and command.failing(data, []) == []
     with pytest.raises(SystemExit):
         command.read(["--fail-on", "everything"])
+    data["cves"][0] |= {"score": None, "severity": "Unknown"}
+    assert command.failing(data, ["low"]) == ["1 known vulnerability"] and command.failing(data, ["medium"]) == []
+
+@pytest.mark.parametrize("known, ends", [(True, 0), (False, 1)])
+def test_fail_on_exploited_needs_the_list(monkeypatch, tmp_path, known, ends):
+    data = results()
+    data["summary"] |= {"exploited_known": known, "incomplete": {}}
+    monkeypatch.setattr(command, "ROOT", str(tmp_path))
+    monkeypatch.setattr(command.shutil, "which", lambda t: t)
+    monkeypatch.setattr(command.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "8.30.1", ""))
+    monkeypatch.setattr(command, "settings", dict)
+    monkeypatch.setattr(command.scan, "scan", lambda *a: data)
+    assert command.main(["a/b", "--fail-on", "exploited"]) == ends and command.main(["a/b"]) == 0
+
+def maven(*packages):
+    return {"source": {"path": "/work/repos/demo/pom.xml"}, "packages": [{"package": {"name": n, "version": v, "ecosystem": "Maven"}} for n, v in packages]}
+
+def test_maven_packages_without_a_version_are_listed():
+    read = cves.by_file([maven(("a:boot", ""), ("a:prop", "${x}"), ("a:fine", "1.0"))], "/work/repos")
+    assert cves.inherited({"pom.xml": "demo/pom.xml"}, read) == ["a:boot", "a:prop"]
+    data = results(cves=[])
+    data["repos"][0]["inherited"] = ["a:boot"]
+    text = report.render(data)
+    assert "1 repo with packages that could not be checked" in text and "None found in the packages that could be checked" in text and "demo: a:boot in a pom.xml" in text
+
 
 def test_local_folder(repo, monkeypatch):
     folder, _, commit = repo

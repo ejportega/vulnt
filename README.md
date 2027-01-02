@@ -92,11 +92,11 @@ If one repo can't be read, the others are still scanned, and the report starts w
 | Ends with | When |
 | --- | --- |
 | 0 | Everything was scanned, and `--fail-on` found nothing |
-| 1 | The scan failed, or a repo could not be checked in full |
+| 1 | The scan failed, a repo could not be checked in full, or `exploited` was asked for and CISA's list could not be downloaded |
 | 2 | The command is wrong |
 | 3 | The scan found something that `--fail-on` names, in an active repo |
 
-`--fail-on` takes `keys`, `exploited`, `critical`, `high`, `medium` and `low`. A level counts vulnerabilities and risky code, and includes everything above it.
+`--fail-on` takes `keys`, `exploited`, `critical`, `high`, `medium` and `low`. A level counts vulnerabilities and risky code, and includes everything above it. `low` also counts vulnerabilities without a level, such as most in Go's standard library. Packages without an exact version don't change how it ends: the report lists them as not checked.
 
 ## Settings
 
@@ -152,7 +152,7 @@ So treat the package results as close to complete, and the others as a strong fi
 - Many short or simple passwords are still not found. DeepSecrets reads only the latest version, so a password without a known format that was deleted later can be missed.
 - Semgrep's free version follows data within one function, so it misses holes that span several. It also flags code that turns out to be safe.
 - Tests, copied-in libraries, minified files and files over 1 MB aren't checked for risky code. The report says how many.
-- `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked.
+- `pom.xml` and `requirements.txt` list only direct packages, so vulnerabilities in the packages those bring in aren't found. Lines such as `django>=4` have no exact version, so they are listed as not checked. So are packages in a `pom.xml` that take their version from a parent outside the repo, such as Spring Boot.
 - It shows what brings a package in for npm, pnpm, Yarn, Bun, uv and Cargo. Some lock files don't tell, such as those of npm 6, or can't be read for this yet, such as pnpm's new v13 format. The report then names the file.
 - It names the workspaces for pnpm only. Those in a folder named `docs`, `tests`, `e2e` or `examples` count as development, unless a workspace that you ship from the same lock file uses them. So does a pnpm project with its own lock file in such a folder. If the package is also in a lock file that names no workspaces, that file is listed next to them. A package that pnpm installs from a Git commit is checked by that commit, not by its name and version, so it gets no chain and no workspaces.
 - The version with the fix comes from the version range in the advisory that the report names. Sometimes the advisory's own text says that later versions are affected too, so read it before you rely on the fix.
