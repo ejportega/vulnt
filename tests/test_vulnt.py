@@ -119,22 +119,25 @@ def test_renovate_dashboard_and_setup():
     setup = "### What to Expect\n<details>\n<summary>Update x to v2</summary>\n\n  - Branch name: `renovate/x`\n  - Upgrade [x](https://x.y) to `2.0.0`\n</details>"
     assert list(updates.planned(setup)) == [("Update x to v2", ["x → 2.0.0"])]
 
+def merged(*found):
+    return {(repo, rules): hit for (repo, rules, _), hit in code.merge(*found).items()}
+
 def test_same_lines_from_two_tools_are_one_finding():
     at = {("ci.yml", 3)}
-    assert code.merge({("demo", "a"): at}, {("demo", "b"): at}, {}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}
-    assert len(code.merge({("demo", "a"): at}, {("demo", "b"): {("ci.yml", 4)}}, {})) == 2
+    assert merged({("demo", "a"): at}, {("demo", "b"): at}, {}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}
+    assert len(merged({("demo", "a"): at}, {("demo", "b"): {("ci.yml", 4)}}, {})) == 2
 
 def test_a_line_that_rules_with_the_same_name_flag_is_listed_once_at_the_highest_level():
     says = {rule: {"level": level} for rule, level in (("java.xss", "High"), ("js.xss", "Medium"), ("py.xss", "Medium"), ("xss", "Medium"), ("go.xss", "Low"))}
     a, b, c, d = (("a.java", 1), ("b.js", 2), ("c.py", 3), ("d.go", 4))
-    assert code.merge({("demo", "js.xss"): {a, b}, ("demo", "java.xss"): {a}, ("demo", "py.xss"): {c}, ("demo", "go.xss"): {d}, ("web", "js.xss"): {b}}, {}, says) == {
+    assert merged({("demo", "js.xss"): {a, b}, ("demo", "java.xss"): {a}, ("demo", "py.xss"): {c}, ("demo", "go.xss"): {d}, ("web", "js.xss"): {b}}, {}, says) == {
         ("demo", "js.xss / java.xss"): ("Semgrep", {a}), ("demo", "js.xss / py.xss"): ("Semgrep", {b, c}), ("demo", "go.xss"): ("Semgrep", {d}), ("web", "js.xss"): ("Semgrep", {b})}
-    assert code.merge({("demo", "java.xss"): {a}}, {("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b})}
+    assert merged({("demo", "java.xss"): {a}}, {("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b})}
     # a rule with the same name goes before one that only flags the same lines, and those must be all lines of that name
-    assert code.merge({("demo", "java.xss"): {a}}, {("demo", "other"): {a}, ("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b}), ("demo", "other"): ("zizmor", {a})}
-    assert code.merge({("demo", "js.xss"): {b}, ("demo", "py.xss"): {c}}, {("demo", "other"): {b, c}, ("demo", "third"): {b, c}, ("web", "other"): {b, c}}, says) == {
+    assert merged({("demo", "java.xss"): {a}}, {("demo", "other"): {a}, ("demo", "xss"): {a, b}}, says) == {("demo", "java.xss / xss"): ("Semgrep, zizmor", {a}), ("demo", "xss"): ("zizmor", {b}), ("demo", "other"): ("zizmor", {a})}
+    assert merged({("demo", "js.xss"): {b}, ("demo", "py.xss"): {c}}, {("demo", "other"): {b, c}, ("demo", "third"): {b, c}, ("web", "other"): {b, c}}, says) == {
         ("demo", "js.xss / py.xss / other"): ("Semgrep, zizmor", {b, c}), ("demo", "third"): ("zizmor", {b, c}), ("web", "other"): ("zizmor", {b, c})}
-    assert code.merge({("web", "py.other"): {a}, ("demo", "js.xss"): {b}, ("web", "js.xss"): {b}}, {("web", "xss"): {a}, ("demo", "third"): {a}}, says) == {
+    assert merged({("web", "py.other"): {a}, ("demo", "js.xss"): {b}, ("web", "js.xss"): {b}}, {("web", "xss"): {a}, ("demo", "third"): {a}}, says) == {
         ("web", "py.other"): ("Semgrep", {a}), ("demo", "js.xss"): ("Semgrep", {b}), ("web", "js.xss / xss"): ("Semgrep, zizmor", {a, b}), ("demo", "third"): ("zizmor", {a})}
 
 # ---------- keys ----------
@@ -244,15 +247,48 @@ def test_changes_in_risky_code_go_by_rule_and_file():
     new, gone = lambda text: [("New", "code", "demo", text)], lambda text: [("Gone", "code", "demo", text)]
     one, two = scan_of(["md5", "a.go"]), scan_of(["md5", "a.go", "b.java", "b.java"])
     assert said(one, two) == new("md5 in b.java") and said(two, one) == gone("md5 in b.java")
-    assert said(two, scan_of(["md5", "b.java"], ["md5", "a.go"])) == []
+    assert said(two, scan_of(["md5", "b.java", "b.java"], ["md5", "a.go"])) == []
     # the two tools share a finding only as long as they flag the same lines in the whole repo
     both, apart = scan_of(["shell / template", "ci.yml"]), scan_of(["shell", "ci.yml"], ["template", "ci.yml", "other.yml"])
     assert said(both, apart) == new("template in other.yml") and said(apart, both) == gone("template in other.yml")
     assert said(one, both) == new("shell / template in ci.yml") + gone("md5 in a.go")
     assert said(scan_of(["shell", "ci.yml"]), both) == new("template in ci.yml") and said(both, scan_of(["shell", "ci.yml"])) == gone("template in ci.yml")
     assert said(one, two | {"summary": {**two["summary"], "incomplete": {"demo": ["x"]}}}) == [] and said(one, scan_of(repos=[])) == [("Gone", "repo", "demo", "demo")]
-    key = lambda i, **more: results(matches=[results()["matches"][0] | {"id": i} | more], places=[{"match_id": i, "file": "a.py"}])
-    assert [c[::3] for c in said(key("k1"), key("k2"))] == [("New", "github-pat in a.py"), ("Gone", "github-pat in a.py")]  # one file can hold several keys
+
+def told(a, b):
+    return [(c["change"], c["text"]) for c in compare.changes(a, b)]
+
+def test_changes_in_risky_code_count_each_place():
+    def scan_of(*lines):
+        return results(matches=[results()["matches"][0] | {"kind": "Code", "id": "c", "rule": "md5"}], places=[{"match_id": "c", "file": "a.py", "line": n, "code": text} for n, text in lines])
+    one = scan_of((3, "md5(x)"))
+    assert told(one, scan_of((9, "md5(x)"))) == []  # it only moved
+    assert told(one, scan_of((3, "md5(x)"), (6, "md5(y)"))) == [("New", "md5 in a.py, line 6")]
+    assert told(one, scan_of((3, "md5(x)"), (6, "md5(x)"), (8, "md5(z)"))) == [("New", "md5 in a.py, lines 6, 8")]
+    assert told(scan_of((3, "md5(x)"), (6, "md5(y)")), one) == [("Gone", "md5 in a.py, 1 of 2 places")]
+    assert told(one, scan_of((3, "md5(x + 1)"))) == [("New", "md5 in a.py, line 3")]  # changed, so worth a look
+
+def test_changes_in_keys_go_by_the_commit_that_brought_them_in():
+    def scan_of(*keys):
+        return results(places=[{"match_id": "k1", "file": f, "line": line, "commit": commit} | ({"born": born} if born else {}) for f, line, commit, born in keys])
+    one = scan_of(("a.py", 1, "aaa", 1))
+    assert told(one, scan_of(("a.py", 7, "aaa", 1))) == []  # it only moved
+    assert told(one, scan_of(("a.py", 1, "aaa", 1), ("a.py", 2, "aaa", 2))) == [("New", "github-pat in a.py, line 2")]
+    assert told(one, scan_of(("A.py", 4, "bbb", 4), ("a.py", 1, "aaa", 1))) == [("New", "github-pat in A.py, line 4")]  # the same key in one more file
+    assert told(one, scan_of(("a.py", 1, "bbb", 1))) == [("New", "github-pat in a.py, line 1"), ("Gone", "github-pat in a.py")]  # another key in its place
+    assert told(scan_of(("a.py", 1, "aaa", None)), scan_of(("a.py", 7, "aaa", 1))) == []  # the last results are from an older version
+
+def test_each_unsafe_workflow_keeps_its_own_level(monkeypatch, tmp_path):
+    def found(file, severity):
+        return {"ident": "template-injection", "desc": "d", "url": "u", "determinations": {"severity": severity, "confidence": "High"},
+                "locations": [{"symbolic": {"kind": "Primary", "key": {"Local": {"verbatim_path": f"./{file}"}}}, "concrete": {"location": {"start_point": {"row": 2}}}}]}
+    for r in "ab":
+        (tmp_path / r / ".github" / "workflows").mkdir(parents=True)
+        (tmp_path / r / ".github" / "workflows" / "x.yml").write_text("on: push\n")
+    file = ".github/workflows/x.yml"
+    monkeypatch.setattr(code, "zizmor", lambda home, repos: ([found(f"a/{file}", "High"), found(f"b/{file}", "Informational")], ""))
+    spots, says = code.workflow_matches(str(tmp_path), {"a": [file], "b": [file]}, {"confidence": ["HIGH"]}, print, print)
+    assert set(code.merge({}, spots, says)) == {("a", "template-injection", "High"), ("b", "template-injection", "Low")}
 
 def test_report_lists_a_rule_by_level():
     finding = results()["matches"][0] | {"kind": "Code", "tool": "Semgrep", "rule": "xss"}

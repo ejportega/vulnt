@@ -38,7 +38,7 @@ Install Python 3.11 or newer, Git 2.38 or newer, the [GitHub CLI](https://cli.gi
 - **It covers all your repos.** New ones are included on the next run, and so are the old ones you forgot about.
 - **It shows the fix, not only the problem.** Vulnt merges each [Renovate](https://docs.renovatebot.com) and Dependabot pull request in a local copy and scans the result. You see how many vulnerabilities it fixes, and whether it's ready, blocked or waiting.
 - **It explains where a vulnerable package comes from.** You see which package brings it in, and whether you only use it in development. For pnpm, you also see which workspaces have it.
-- **It shows what changed.** Each report lists what's new or gone since the last scan.
+- **It shows what changed.** Each report lists what's new or gone since the last scan. A line that only moved isn't a change.
 - **Your code stays with you.** The scanners run on your computer. No code or package names are sent to a scanning service.
 
 ## What it checks

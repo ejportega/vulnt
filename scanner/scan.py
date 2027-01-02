@@ -119,17 +119,15 @@ def scan(root, choices, say, target=""):
         found = [p for p in found if not accepted.has(r, {rule, *map(code.short, parts)}, [p["file"]])]
         if not found:
             return
-        if kind == "Code":
-            about["level"] = max((says.get(p, {}).get("level", "Low") for p in parts), key=code.ORDER.index)
         for p in found:
             p["code"] = keys.without(p["code"], near[r, p["file"]])
             p["link"] = f"{repos[r]['url']}/blob/{'HEAD' if p['latest'] else p['commit']}/{urllib.parse.quote(p['file'])}#L{p['line']}" if repos[r]["url"] else ""
         first = next((p for p in found if not p.get("test")), found[0])
         # a key's id also depends on its commit and line, because one file can hold several keys, and a finding's on its level
-        id_ = hashlib.sha1("|".join((r, kind, rule, found[0]["file"], *([found[0]["commit"], str(found[0]["line"])] if kind == "Key" else [about["level"]] if kind == "Code" else []))).encode()).hexdigest()[:10]
+        id_ = hashlib.sha1("|".join((r, kind, rule, found[0]["file"], *([found[0]["commit"], str(found[0]["line"])] if kind == "Key" else [more["level"]] if kind == "Code" else []))).encode()).hexdigest()[:10]
         matches.append({"id": id_, "repo": r, "visibility": repos[r]["visibility"], "active": active[r], "kind": kind, "tool": tool, "rule": rule, "level": "", **about, **first, "commit": first["commit"][:7],
                         "latest": any(p["latest"] for p in found), "branches": sorted({b for p in found for b in p.get("branches", [])}), "places": len(found), "files": len({p["file"] for p in found}), "test": all(p.get("test") for p in found), **more})
-        places.extend({"match_id": id_, **{k: p[k] for k in ("file", "line", "latest", "code", "commit", "date", "link")}, "commit": p["commit"][:7], "branches": p.get("branches", [])} for p in found)
+        places.extend({"match_id": id_, **{k: p[k] for k in ("file", "line", "latest", "code", "commit", "date", "link", "born") if k in p}, "commit": p["commit"][:7], "branches": p.get("branches", [])} for p in found)
 
     trial = f"{work}/trial"  # package files only: as they are, after each update, and on each day they changed
     shutil.rmtree(trial, ignore_errors=True)
@@ -182,9 +180,9 @@ def scan(root, choices, say, target=""):
         flagged, zizmor_says = zizmor.result()
         spots, scanned = semgrep.result()
         says |= zizmor_says | code.rule_texts(rules)
-        risky = [(r, rule, tool, at) for (r, rule), (tool, at) in code.merge(spots, flagged, says).items()]
-        for (r, rule, tool, _), found in zip(risky, pool.map(lambda x: code.places(home, x[0], x[3]), risky)):
-            add(r, "Code", tool, rule, found, random=None, expires="")
+        risky = [(r, rule, tool, at, level) for (r, rule, level), (tool, at) in code.merge(spots, flagged, says).items()]
+        for (r, rule, tool, _, level), found in zip(risky, pool.map(lambda x: code.places(home, x[0], x[3]), risky)):
+            add(r, "Code", tool, rule, found, level=level, random=None, expires="")
         listed, broken, no_list = osv.result()
     read, kinds = cves.by_file(listed, trial, exploited), cves.kinds(listed, trial)
     shutil.rmtree(trial)

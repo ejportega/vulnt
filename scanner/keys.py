@@ -162,7 +162,7 @@ def key_matches(folder, config, choices, more=()):
             first = min((x for x in hits if x["File"] == f), key=lambda x: ("Sure" in x, x["Date"], x["StartLine"]))  # the commit that brought it in
             if "Sure" in first:  # only DeepSecrets has it here, and it reads the latest version
                 line = git(folder, "show", f"HEAD:{f}").split("\n")[first["StartLine"] - 1:first["StartLine"]]
-                places.append({"file": f, "line": first["StartLine"], "latest": True, "code": line[0] if line else "", "commit": first["Commit"], "date": first["Date"], "branches": []})
+                places.append({"file": f, "line": first["StartLine"], "latest": True, "code": line[0] if line else "", "commit": first["Commit"], "date": first["Date"], "born": first.get("Born", first["StartLine"]), "branches": []})
                 continue
             then = git(folder, "show", f"{first['Commit']}:{f}").splitlines()
             block = then[first["StartLine"] - 1:first["EndLine"]]
@@ -174,7 +174,7 @@ def key_matches(folder, config, choices, more=()):
             one_line = here and first["StartLine"] == first["EndLine"]
             line = now[here - 1] if one_line else block[0] if block else ""
             ends = ends or expiry(secret) or expiry(line)
-            places.append({"file": f, "line": here if one_line else first["StartLine"], "latest": bool(here), "code": line, "commit": first["Commit"], "date": first["Date"][:10], "branches": []})
+            places.append({"file": f, "line": here if one_line else first["StartLine"], "latest": bool(here), "code": line, "commit": first["Commit"], "date": first["Date"][:10], "born": first["StartLine"], "branches": []})
             if not here:
                 tokens[token].append(f)
         for token, files in tokens.items():  # not on the main branch, but another branch may still have it

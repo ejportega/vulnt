@@ -168,12 +168,12 @@ def last_work(folder):
 
 @lru_cache(None)
 def blame(folder, file):
-    """{line number: (commit, date)} for the latest version of a file."""
+    """{line number: (commit, date, its line number in that commit)} for the latest version of a file."""
     out, here = {}, None
     for l in git(folder, "blame", "--line-porcelain", "HEAD", "--", file).splitlines():
-        m = re.match(r"([0-9a-f]{40}) \d+ (\d+)", l)
+        m = re.match(r"([0-9a-f]{40}) (\d+) (\d+)", l)
         if m:
-            here = (m[1], int(m[2]))
+            here = (m[1], int(m[2]), int(m[3]))
         elif l.startswith("committer-time ") and here:
-            out[here[1]] = (here[0], datetime.datetime.fromtimestamp(int(l.split()[1]), datetime.timezone.utc).date().isoformat())
+            out[here[2]] = (here[0], datetime.datetime.fromtimestamp(int(l.split()[1]), datetime.timezone.utc).date().isoformat(), here[1])
     return out
