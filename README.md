@@ -167,6 +167,8 @@ After the first run, run the tests with:
 .venv/bin/python -m pytest -q
 ```
 
+GitHub runs them on every pull request too, and fails when one is skipped.
+
 Found a bug or a wrong result? [Open an issue](https://github.com/enqop/vulnt/issues), but leave out private code and keys.
 
 ## License
