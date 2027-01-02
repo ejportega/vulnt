@@ -122,6 +122,15 @@ def test_renovate_dashboard_and_setup():
 def merged(*found):
     return {(repo, rules): hit for (repo, rules, _), hit in code.merge(*found).items()}
 
+def test_a_repo_cannot_hide_its_code_with_an_ignore_file(tmp_path):
+    names = [".SemgrepIgnore", "a/.semgrepignore", "b/.SEMGREPIGNORE", "c/.\u017femgrepignore", "d/semgrepignore.py"]  # a Mac takes the long s for an s
+    for f in names:
+        (tmp_path / "demo" / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "demo" / f).write_text("*\n")
+    code.own_ignores(str(tmp_path), "demo", names, ["tests/"])
+    assert sorted(str(f.relative_to(tmp_path / "demo")) for f in tmp_path.rglob("*") if f.is_file()) == [".semgrepignore", "d/semgrepignore.py"]
+    assert (tmp_path / "demo" / ".semgrepignore").read_text() == ".git/\ntests/\n"
+
 def test_same_lines_from_two_tools_are_one_finding():
     at = {("ci.yml", 3)}
     assert merged({("demo", "a"): at}, {("demo", "b"): at}, {}) == {("demo", "a / b"): ("Semgrep, zizmor", at)}

@@ -37,9 +37,10 @@ short = lambda rule: rule.rsplit(".", 1)[-1]  # the name that Semgrep's makers g
 BIG = 1_000_000  # larger files are data or bundles
 
 def own_ignores(home, repo, files, skip):
-    """Semgrep skips what a repo's .semgrepignore says. The copy gets ours in its place, so that a repo can't hide its own code."""
+    """Semgrep skips what a repo's .semgrepignore says. The copy gets ours in its place, so that a repo can't hide its own code.
+    A Mac's disk takes .SemgrepIgnore for the same name."""
     for f in files:
-        if os.path.basename(f) == ".semgrepignore" and os.path.isfile(f"{home}/{repo}/{f}"):
+        if os.path.basename(f).casefold() == ".semgrepignore" and os.path.isfile(f"{home}/{repo}/{f}"):
             os.remove(f"{home}/{repo}/{f}")
     with open(f"{home}/{repo}/.semgrepignore", "w") as out:
         out.write("".join(f"{s}\n" for s in [".git/", *skip]))
